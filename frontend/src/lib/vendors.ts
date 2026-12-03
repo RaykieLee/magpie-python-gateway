@@ -413,14 +413,16 @@ export function getVendorPreset(id: string): VendorPreset | undefined {
   return VENDOR_CATALOG.find((v) => v.id === id);
 }
 
-const bundledAvatars = import.meta.glob("../assets/avatars/*.{jpg,jpeg,png,webp}", {
+const bundledAvatars = import.meta.glob("../assets/avatars/*.{webp,jpg,jpeg,png}", {
   eager: true,
   import: "default",
+  query: "?inline",
 }) as Record<string, string>;
 
-const bundledCooldownAvatars = import.meta.glob("../assets/avatars/cooldown/*.{jpg,jpeg,png,webp}", {
+const bundledCooldownAvatars = import.meta.glob("../assets/avatars/cooldown/*.{webp,jpg,jpeg,png}", {
   eager: true,
   import: "default",
+  query: "?inline",
 }) as Record<string, string>;
 
 function lookupAvatar(map: Record<string, string>, name: string): string | undefined {
