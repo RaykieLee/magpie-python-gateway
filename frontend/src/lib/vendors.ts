@@ -371,9 +371,25 @@ export function getVendorPreset(id: string): VendorPreset | undefined {
   return VENDOR_CATALOG.find((v) => v.id === id);
 }
 
+const bundledAvatars = import.meta.glob("../assets/avatars/*.{jpg,jpeg,png,webp}", {
+  eager: true,
+  import: "default",
+}) as Record<string, string>;
+
+function getBundledAvatar(name: string): string | undefined {
+  for (const [path, url] of Object.entries(bundledAvatars)) {
+    const file = path.split("/").pop() || "";
+    const stem = file.replace(/\.[^.]+$/, "").toLowerCase();
+    if (stem === name.toLowerCase()) {
+      return url;
+    }
+  }
+  return undefined;
+}
+
 /**
- * Resolve the Q-version chibi avatar path in /public/avatars/.
- * Users can drop custom images (e.g. qwen.jpg, kimi.jpg, zhipu.jpg, doubao.jpg) into frontend/public/avatars/
+ * Resolve the Q-version chibi avatar from src/assets/avatars/ (bundled by Vite for instant local loading).
+ * Drop custom images (e.g. qwen.jpg, kimi.jpg, zhipu.jpg, doubao.jpg) into frontend/src/assets/avatars/
  * following PROMPTS.md; missing files automatically fall back to the bundled chibi set!
  */
 export function resolveChibiAvatar(
@@ -382,15 +398,27 @@ export function resolveChibiAvatar(
   slug?: string,
   isResting = false
 ): { primarySrc: string; fallbackSrc: string } {
+  const defaultFallback = getBundledAvatar("gemini") || getBundledAvatar("openai") || "";
   if (isResting) {
-    return { primarySrc: "/avatars/cooldown.jpg", fallbackSrc: "/avatars/cooldown.jpg" };
+    const rest = getBundledAvatar("cooldown") || defaultFallback;
+    return { primarySrc: rest, fallbackSrc: rest };
   }
   const vid = inferVendorId(vendor, slug, modelId);
-  if (vid === "anthropic") return { primarySrc: "/avatars/claude.jpg", fallbackSrc: "/avatars/claude.jpg" };
-  if (vid === "deepseek") return { primarySrc: "/avatars/deepseek.jpg", fallbackSrc: "/avatars/deepseek.jpg" };
-  if (vid === "openai" || vid === "azure") return { primarySrc: "/avatars/openai.jpg", fallbackSrc: "/avatars/openai.jpg" };
-  if (vid === "qwen" || vid === "moonshot" || vid === "zhipu" || vid === "doubao") {
-    return { primarySrc: `/avatars/${vid}.jpg`, fallbackSrc: "/avatars/gemini.jpg" };
+  if (vid === "anthropic") {
+    const src = getBundledAvatar("claude") || defaultFallback;
+    return { primarySrc: src, fallbackSrc: defaultFallback };
   }
-  return { primarySrc: "/avatars/gemini.jpg", fallbackSrc: "/avatars/openai.jpg" };
+  if (vid === "deepseek") {
+    const src = getBundledAvatar("deepseek") || defaultFallback;
+    return { primarySrc: src, fallbackSrc: defaultFallback };
+  }
+  if (vid === "openai" || vid === "azure") {
+    const src = getBundledAvatar("openai") || defaultFallback;
+    return { primarySrc: src, fallbackSrc: defaultFallback };
+  }
+  const direct = getBundledAvatar(vid);
+  if (direct) {
+    return { primarySrc: direct, fallbackSrc: defaultFallback };
+  }
+  return { primarySrc: defaultFallback, fallbackSrc: defaultFallback };
 }
