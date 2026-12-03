@@ -225,6 +225,42 @@ export const VENDOR_CATALOG: VendorPreset[] = [
     description: "Baidu Qianfan V2 OpenAI-compatible API",
     descriptionZh: "百度千帆 V2 兼容接口",
   },
+  {
+    id: "longcat",
+    label: "Meituan LongCat",
+    labelZh: "美团 LongCat",
+    category: "china",
+    icon: "",
+    protocol: "openai_compatible",
+    base_url: "https://api.longcat.chat/openai/v1",
+    models: ["LongCat-Flash-Chat", "longcat-2.0"],
+    description: "Meituan LongCat 1M-context reasoning models",
+    descriptionZh: "美团 LongCat 百万上下文推理模型",
+  },
+  {
+    id: "mimo",
+    label: "Xiaomi MiMo",
+    labelZh: "小米 MiMo",
+    category: "china",
+    icon: "",
+    protocol: "openai_compatible",
+    base_url: "https://api.xiaomimimo.com/v1",
+    models: ["mimo-v2-flash", "mimo-v2.6-pro"],
+    description: "Xiaomi MiMo lightweight reasoning models",
+    descriptionZh: "小米 MiMo 高效推理模型",
+  },
+  {
+    id: "stepfun",
+    label: "StepFun",
+    labelZh: "阶跃星辰 (StepFun)",
+    category: "china",
+    icon: "",
+    protocol: "openai_compatible",
+    base_url: "https://api.stepfun.com/v1",
+    models: ["step-2-16k", "step-3.7-flash"],
+    description: "StepFun multimodal & reasoning models",
+    descriptionZh: "阶跃星辰多模态与推理模型",
+  },
 
   // --- Cloud / Aggregator / Local ---
   {
@@ -351,19 +387,25 @@ export function inferVendorId(vendor?: string, slug?: string, modelId?: string):
   if (hay.includes("glm") || hay.includes("zhipu")) return "zhipu";
   if (hay.includes("kimi") || hay.includes("moonshot")) return "moonshot";
   if (hay.includes("doubao") || hay.includes("volc") || hay.includes("ark")) return "doubao";
-  if (hay.includes("minimax")) return "minimax";
+  if (hay.includes("minimax") || hay.includes("abab")) return "minimax";
+  if (hay.includes("longcat")) return "longcat";
+  if (hay.includes("mimo")) return "mimo";
+  if (hay.includes("stepfun") || /\bstep-\d/.test(hay)) return "stepfun";
   if (hay.includes("silicon")) return "siliconflow";
   if (hay.includes("hunyuan")) return "hunyuan";
   if (hay.includes("ernie") || hay.includes("qianfan") || hay.includes("wenxin")) return "wenxin";
+  if (hay.includes("cohere") || hay.includes("command-")) return "cohere";
+  if (hay.includes("perplexity") || hay.includes("sonar")) return "perplexity";
   if (hay.includes("openrouter")) return "openrouter";
   if (hay.includes("groq")) return "groq";
   if (hay.includes("grok") || hay.includes("xai")) return "xai";
-  if (hay.includes("mistral") || hay.includes("codestral")) return "mistral";
+  if (hay.includes("mistral") || hay.includes("codestral") || hay.includes("devstral") || hay.includes("magistral")) return "mistral";
+  if (hay.includes("llama")) return "llama";
   if (hay.includes("azure")) return "azure";
   if (hay.includes("bedrock")) return "bedrock";
   if (hay.includes("ollama")) return "ollama";
   if (hay.includes("vllm")) return "vllm";
-  if (hay.includes("gpt") || hay.includes("openai") || hay.includes("o3") || hay.includes("o1")) return "openai";
+  if (hay.includes("gpt") || hay.includes("openai") || /\bo[134]\b/.test(hay)) return "openai";
   return "custom";
 }
 
@@ -376,21 +418,60 @@ const bundledAvatars = import.meta.glob("../assets/avatars/*.{jpg,jpeg,png,webp}
   import: "default",
 }) as Record<string, string>;
 
-function getBundledAvatar(name: string): string | undefined {
-  for (const [path, url] of Object.entries(bundledAvatars)) {
+const bundledCooldownAvatars = import.meta.glob("../assets/avatars/cooldown/*.{jpg,jpeg,png,webp}", {
+  eager: true,
+  import: "default",
+}) as Record<string, string>;
+
+function lookupAvatar(map: Record<string, string>, name: string): string | undefined {
+  const target = name.toLowerCase();
+  for (const [path, url] of Object.entries(map)) {
     const file = path.split("/").pop() || "";
     const stem = file.replace(/\.[^.]+$/, "").toLowerCase();
-    if (stem === name.toLowerCase()) {
+    if (stem === target) {
       return url;
     }
   }
   return undefined;
 }
 
+function inferAvatarKey(modelId: string, vendor?: string, slug?: string): string {
+  // 1. Check modelId first so models behind aggregators (OpenRouter / Groq / SiliconFlow / Ollama) get their own character!
+  const m = (modelId || "").toLowerCase();
+  if (m.includes("claude")) return "claude";
+  if (m.includes("deepseek")) return "deepseek";
+  if (m.includes("gemini") || m.includes("gemma")) return "gemini";
+  if (m.includes("qwen") || m.includes("qwq")) return "qwen";
+  if (m.includes("kimi") || m.includes("moonshot")) return "kimi";
+  if (m.includes("glm") || m.includes("zhipu")) return "zhipu";
+  if (m.includes("doubao")) return "doubao";
+  if (m.includes("minimax") || m.includes("abab")) return "minimax";
+  if (m.includes("longcat")) return "longcat";
+  if (m.includes("mimo")) return "mimo";
+  if (m.includes("stepfun") || /\bstep[-_]/.test(m)) return "stepfun";
+  if (m.includes("hunyuan")) return "hunyuan";
+  if (m.includes("ernie") || m.includes("wenxin")) return "wenxin";
+  if (m.includes("grok")) return "xai";
+  if (m.includes("mistral") || m.includes("codestral") || m.includes("devstral") || m.includes("magistral") || m.includes("pixtral")) return "mistral";
+  if (m.includes("llama")) return "llama";
+  if (m.includes("command") || m.includes("cohere")) return "cohere";
+  if (m.includes("sonar") || m.includes("perplexity")) return "perplexity";
+  if (m.includes("gpt") || /\bo[134](-|$)/.test(m)) return "openai";
+
+  // 2. Fallback to vendor/slug inference with canonical aliases
+  const vid = inferVendorId(vendor, slug, modelId);
+  const aliasMap: Record<string, string> = {
+    anthropic: "claude",
+    moonshot: "kimi",
+    azure: "openai",
+    grok: "xai",
+  };
+  return aliasMap[vid] || vid;
+}
+
 /**
  * Resolve the Q-version chibi avatar from src/assets/avatars/ (bundled by Vite for instant local loading).
- * Drop custom images (e.g. qwen.jpg, kimi.jpg, zhipu.jpg, doubao.jpg) into frontend/src/assets/avatars/
- * following PROMPTS.md; missing files automatically fall back to the bundled chibi set!
+ * Supports per-character normal avatars and per-character cooldown/<name>.jpg illustrations!
  */
 export function resolveChibiAvatar(
   modelId: string,
@@ -398,27 +479,18 @@ export function resolveChibiAvatar(
   slug?: string,
   isResting = false
 ): { primarySrc: string; fallbackSrc: string } {
-  const defaultFallback = getBundledAvatar("gemini") || getBundledAvatar("openai") || "";
+  const avatarKey = inferAvatarKey(modelId, vendor, slug);
+  const defaultNormal = lookupAvatar(bundledAvatars, "default") || lookupAvatar(bundledAvatars, "openai") || "";
+  const defaultCooldown =
+    lookupAvatar(bundledCooldownAvatars, "default") ||
+    lookupAvatar(bundledAvatars, "cooldown") ||
+    defaultNormal;
+
   if (isResting) {
-    const rest = getBundledAvatar("cooldown") || defaultFallback;
-    return { primarySrc: rest, fallbackSrc: rest };
+    const restSrc = lookupAvatar(bundledCooldownAvatars, avatarKey) || defaultCooldown;
+    return { primarySrc: restSrc, fallbackSrc: defaultCooldown };
   }
-  const vid = inferVendorId(vendor, slug, modelId);
-  if (vid === "anthropic") {
-    const src = getBundledAvatar("claude") || defaultFallback;
-    return { primarySrc: src, fallbackSrc: defaultFallback };
-  }
-  if (vid === "deepseek") {
-    const src = getBundledAvatar("deepseek") || defaultFallback;
-    return { primarySrc: src, fallbackSrc: defaultFallback };
-  }
-  if (vid === "openai" || vid === "azure") {
-    const src = getBundledAvatar("openai") || defaultFallback;
-    return { primarySrc: src, fallbackSrc: defaultFallback };
-  }
-  const direct = getBundledAvatar(vid);
-  if (direct) {
-    return { primarySrc: direct, fallbackSrc: defaultFallback };
-  }
-  return { primarySrc: defaultFallback, fallbackSrc: defaultFallback };
+
+  const normalSrc = lookupAvatar(bundledAvatars, avatarKey) || defaultNormal;
+  return { primarySrc: normalSrc, fallbackSrc: defaultNormal };
 }
