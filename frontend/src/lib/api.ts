@@ -1,3 +1,22 @@
+export interface ProviderKeyItem {
+  id: number;
+  provider_id: number;
+  label: string;
+  api_key_masked: string;
+  enabled: boolean;
+  position: number;
+  weight: number;
+  request_count: number;
+  last_balance: string | null;
+  last_balance_numeric: number | null;
+  last_balance_detail: string | null;
+  last_balance_error: string | null;
+  last_balance_at: string | null;
+  is_low_balance: boolean;
+  in_cooldown: boolean;
+  created_at: string;
+}
+
 export interface Provider {
   id: number;
   name: string;
@@ -7,6 +26,14 @@ export interface Provider {
   base_url: string;
   api_key_masked: string;
   has_api_key: boolean;
+  key_routing: "order" | "rotate" | "weighted" | "least_used";
+  sink_on_429: boolean;
+  balance_url: string;
+  balance_path: string;
+  balance_token_masked: string;
+  has_balance_token: boolean;
+  low_balance_threshold: number | null;
+  keys: ProviderKeyItem[];
   models: string[];
   enabled: boolean;
   timeout_seconds: number;
@@ -14,6 +41,35 @@ export interface Provider {
   in_cooldown: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface AlertConfig {
+  enabled: boolean;
+  smtp_host: string;
+  smtp_port: number;
+  smtp_username: string;
+  smtp_password_masked: string;
+  has_smtp_password: boolean;
+  use_tls: boolean;
+  use_ssl: boolean;
+  from_email: string;
+  to_emails: string[];
+  cooldown_minutes: number;
+  alert_on_failover: boolean;
+  alert_on_all_failed: boolean;
+  alert_on_low_balance: boolean;
+}
+
+export interface AlertLogItem {
+  id: number;
+  event_type: string;
+  severity: string;
+  subject: string;
+  message: string;
+  recipients: string[];
+  status: string;
+  error_message: string | null;
+  created_at: string;
 }
 
 export interface RouteGroupMember {
@@ -211,6 +267,13 @@ export const api = {
     protocol: string;
     base_url: string;
     api_key: string;
+    keys?: Array<{ label: string; api_key: string; enabled: boolean; weight: number }>;
+    key_routing?: string;
+    sink_on_429?: boolean;
+    balance_url?: string;
+    balance_path?: string;
+    balance_token?: string;
+    low_balance_threshold?: number | null;
     models: string[];
     enabled: boolean;
     timeout_seconds?: number;
@@ -225,6 +288,35 @@ export const api = {
       `/api/admin/providers/${id}/test`,
       { method: "POST" }
     ),
+  addProviderKey: (providerId: number, data: { label: string; api_key: string; enabled?: boolean; weight?: number }) =>
+    request<ProviderKeyItem>(`/api/admin/providers/${providerId}/keys`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+  updateProviderKey: (providerId: number, keyId: number, data: Record<string, unknown>) =>
+    request<ProviderKeyItem>(`/api/admin/providers/${providerId}/keys/${keyId}`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    }),
+  deleteProviderKey: (providerId: number, keyId: number) =>
+    request<{ deleted: boolean }>(`/api/admin/providers/${providerId}/keys/${keyId}`, { method: "DELETE" }),
+  checkProviderBalance: (providerId: number) =>
+    request<{ provider_id: number; results: Array<{ key_id: number; ok: boolean; balance?: string; error?: string; low_balance_triggered?: boolean }> }>(
+      `/api/admin/providers/${providerId}/balance`,
+      { method: "POST" }
+    ),
+  checkSingleKeyBalance: (providerId: number, keyId: number) =>
+    request<{ key_id: number; ok: boolean; balance?: string; error?: string; low_balance_triggered?: boolean }>(
+      `/api/admin/providers/${providerId}/keys/${keyId}/balance`,
+      { method: "POST" }
+    ),
+
+  // Alerts (SMTP)
+  getAlertConfig: () => request<AlertConfig>("/api/admin/alerts/config"),
+  updateAlertConfig: (data: Record<string, unknown>) =>
+    request<AlertConfig>("/api/admin/alerts/config", { method: "PUT", body: JSON.stringify(data) }),
+  sendTestAlert: () => request<{ ok: boolean; status?: string; error?: string }>("/api/admin/alerts/test", { method: "POST" }),
+  listAlertLogs: (limit = 30) => request<AlertLogItem[]>(`/api/admin/alerts/logs?limit=${limit}`),
 
   // Groups
   listGroups: () => request<RouteGroup[]>("/api/admin/groups"),

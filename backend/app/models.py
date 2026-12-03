@@ -31,6 +31,13 @@ class Provider(Base):
     base_url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     api_key_encrypted: Mapped[str] = mapped_column(Text, default="", nullable=False)
     api_key_masked: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    balance_url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    balance_path: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    balance_token_encrypted: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    balance_token_masked: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    key_routing: Mapped[str] = mapped_column(String(24), default="order", nullable=False)
+    sink_on_429: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    low_balance_threshold: Mapped[float | None] = mapped_column(Float, nullable=True)
     models: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     timeout_seconds: Mapped[float] = mapped_column(Float, default=30.0, nullable=False)
@@ -42,6 +49,33 @@ class Provider(Base):
     group_members: Mapped[list["RouteGroupMember"]] = relationship(
         back_populates="provider", cascade="all, delete-orphan"
     )
+    keys: Mapped[list["ProviderKey"]] = relationship(
+        back_populates="provider",
+        cascade="all, delete-orphan",
+        order_by="ProviderKey.position",
+    )
+
+
+class ProviderKey(Base):
+    __tablename__ = "provider_keys"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    provider_id: Mapped[int] = mapped_column(ForeignKey("providers.id", ondelete="CASCADE"), nullable=False, index=True)
+    label: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    api_key_encrypted: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    api_key_masked: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    position: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    weight: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    request_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_balance: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    last_balance_numeric: Mapped[float | None] = mapped_column(Float, nullable=True)
+    last_balance_detail: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    last_balance_error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    last_balance_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    provider: Mapped["Provider"] = relationship(back_populates="keys")
 
 
 class RouteGroup(Base):
@@ -170,3 +204,38 @@ class RequestAttempt(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     request: Mapped["GatewayRequest"] = relationship(back_populates="attempts")
+
+
+class AlertConfig(Base):
+    __tablename__ = "alert_config"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    smtp_host: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    smtp_port: Mapped[int] = mapped_column(Integer, default=587, nullable=False)
+    smtp_username: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    smtp_password_encrypted: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    smtp_password_masked: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    use_tls: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    use_ssl: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    from_email: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    to_emails: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    cooldown_minutes: Mapped[int] = mapped_column(Integer, default=15, nullable=False)
+    alert_on_failover: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    alert_on_all_failed: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    alert_on_low_balance: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class AlertLog(Base):
+    __tablename__ = "alert_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    event_type: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
+    severity: Mapped[str] = mapped_column(String(24), default="warning", nullable=False)
+    subject: Mapped[str] = mapped_column(String(240), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    recipients: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="sent", nullable=False)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)

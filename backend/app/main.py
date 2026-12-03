@@ -11,13 +11,18 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import desc, func, text
 from sqlalchemy.orm import Session, selectinload
 
+from .alerts import alert_manager
+from .balance import query_key_balance
 from .config import CORS_ORIGINS
 from .crypto import encrypt_secret, generate_api_key, hash_api_key, mask_secret
 from .database import Base, SessionLocal, engine, get_db
 from .models import (
+    AlertConfig,
+    AlertLog,
     ApiKey,
     GatewayRequest,
     Provider,
+    ProviderKey,
     RedactionConfig,
     RedactionRule,
     RouteGroup,
@@ -40,6 +45,9 @@ from .routing import (
     rate_limiter,
 )
 from .schemas import (
+    AlertConfigOut,
+    AlertConfigUpdate,
+    AlertLogOut,
     ApiKeyCreate,
     ApiKeyCreatedOut,
     ApiKeyOut,
@@ -48,6 +56,9 @@ from .schemas import (
     OverviewStatsOut,
     PlaygroundChatRequest,
     ProviderCreate,
+    ProviderKeyCreate,
+    ProviderKeyOut,
+    ProviderKeyUpdate,
     ProviderOut,
     ProviderUpdate,
     RedactionConfigOut,
@@ -70,6 +81,17 @@ def _ensure_sqlite_columns() -> None:
     """Idempotently add newly introduced columns to an existing SQLite DB."""
     migrations = [
         ("providers", "vendor", "VARCHAR(40) NOT NULL DEFAULT ''"),
+        ("providers", "balance_url", "VARCHAR(500) NOT NULL DEFAULT ''"),
+        ("providers", "balance_path", "VARCHAR(200) NOT NULL DEFAULT ''"),
+        ("providers", "balance_token_encrypted", "TEXT NOT NULL DEFAULT ''"),
+        ("providers", "balance_token_masked", "VARCHAR(64) NOT NULL DEFAULT ''"),
+        ("providers", "key_routing", "VARCHAR(24) NOT NULL DEFAULT 'order'"),
+        ("providers", "sink_on_429", "BOOLEAN NOT NULL DEFAULT 0"),
+        ("providers", "low_balance_threshold", "FLOAT"),
+        ("provider_keys", "weight", "INTEGER NOT NULL DEFAULT 1"),
+        ("provider_keys", "request_count", "INTEGER NOT NULL DEFAULT 0"),
+        ("provider_keys", "last_balance_numeric", "FLOAT"),
+        ("alert_config", "alert_on_low_balance", "BOOLEAN NOT NULL DEFAULT 1"),
         ("route_groups", "semantic_pii_enabled", "BOOLEAN NOT NULL DEFAULT 0"),
         ("api_keys", "semantic_pii_enabled", "BOOLEAN NOT NULL DEFAULT 0"),
         ("redaction_config", "semantic_pii_url", "VARCHAR(500) NOT NULL DEFAULT ''"),
@@ -78,7 +100,7 @@ def _ensure_sqlite_columns() -> None:
     with engine.begin() as conn:
         for table, col, ddl in migrations:
             existing = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table})")).fetchall()}
-            if col not in existing:
+            if existing and col not in existing:
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}"))
 
 
@@ -93,7 +115,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="Magpie Python Gateway",
-    version="0.2.0",
+    version="0.3.0",
     lifespan=lifespan,
 )
 
@@ -109,7 +131,35 @@ app.add_middleware(
 
 # --- Helpers ---
 
+def _key_to_out(k: ProviderKey, low_threshold: float | None) -> ProviderKeyOut:
+    is_low = (
+        low_threshold is not None
+        and k.last_balance_numeric is not None
+        and k.last_balance_numeric <= low_threshold
+    )
+    return ProviderKeyOut(
+        id=k.id,
+        provider_id=k.provider_id,
+        label=k.label,
+        api_key_masked=k.api_key_masked,
+        enabled=k.enabled,
+        position=k.position,
+        weight=k.weight,
+        request_count=k.request_count,
+        last_balance=k.last_balance,
+        last_balance_numeric=k.last_balance_numeric,
+        last_balance_detail=k.last_balance_detail,
+        last_balance_error=k.last_balance_error,
+        last_balance_at=k.last_balance_at,
+        is_low_balance=is_low,
+        in_cooldown=cooldown_tracker.key_has_cooldown(k.provider_id, k.id),
+        created_at=k.created_at,
+    )
+
+
 def _provider_to_out(p: Provider) -> ProviderOut:
+    sorted_keys = sorted(p.keys or [], key=lambda x: (x.position, x.id))
+    primary_masked = sorted_keys[0].api_key_masked if sorted_keys else p.api_key_masked
     return ProviderOut(
         id=p.id,
         name=p.name,
@@ -117,8 +167,16 @@ def _provider_to_out(p: Provider) -> ProviderOut:
         vendor=p.vendor or "",
         protocol=p.protocol,
         base_url=p.base_url,
-        api_key_masked=p.api_key_masked,
-        has_api_key=bool(p.api_key_encrypted),
+        api_key_masked=primary_masked,
+        has_api_key=bool(sorted_keys) or bool(p.api_key_encrypted),
+        key_routing=p.key_routing or "order",
+        sink_on_429=bool(p.sink_on_429),
+        balance_url=p.balance_url or "",
+        balance_path=p.balance_path or "",
+        balance_token_masked=p.balance_token_masked or "",
+        has_balance_token=bool(p.balance_token_encrypted),
+        low_balance_threshold=p.low_balance_threshold,
+        keys=[_key_to_out(k, p.low_balance_threshold) for k in sorted_keys],
         models=list(p.models or []),
         enabled=p.enabled,
         timeout_seconds=p.timeout_seconds,
@@ -336,7 +394,7 @@ def get_overview(db: Session = Depends(get_db)):
 
 @app.get("/api/admin/providers", response_model=list[ProviderOut])
 def list_providers(db: Session = Depends(get_db)):
-    rows = db.query(Provider).order_by(Provider.id.asc()).all()
+    rows = db.query(Provider).options(selectinload(Provider.keys)).order_by(Provider.id.asc()).all()
     return [_provider_to_out(p) for p in rows]
 
 
@@ -344,28 +402,69 @@ def list_providers(db: Session = Depends(get_db)):
 def create_provider(body: ProviderCreate, db: Session = Depends(get_db)):
     if db.query(Provider).filter(Provider.slug == body.slug).first():
         raise HTTPException(status_code=409, detail=f"Provider slug '{body.slug}' already exists")
+
+    raw_primary = body.api_key.strip()
+    raw_bal_token = body.balance_token.strip()
     p = Provider(
         name=body.name,
         slug=body.slug,
         vendor=body.vendor.strip().lower(),
         protocol=body.protocol,
         base_url=body.base_url.strip(),
-        api_key_encrypted=encrypt_secret(body.api_key.strip()) if body.api_key.strip() else "",
-        api_key_masked=mask_secret(body.api_key.strip()) if body.api_key.strip() else "",
+        api_key_encrypted=encrypt_secret(raw_primary) if raw_primary else "",
+        api_key_masked=mask_secret(raw_primary) if raw_primary else "",
+        key_routing=body.key_routing,
+        sink_on_429=body.sink_on_429,
+        balance_url=body.balance_url.strip(),
+        balance_path=body.balance_path.strip(),
+        balance_token_encrypted=encrypt_secret(raw_bal_token) if raw_bal_token else "",
+        balance_token_masked=mask_secret(raw_bal_token) if raw_bal_token else "",
+        low_balance_threshold=body.low_balance_threshold,
         models=[m.strip() for m in body.models if m.strip()],
         enabled=body.enabled,
         timeout_seconds=body.timeout_seconds,
         extra_config=body.extra_config,
     )
     db.add(p)
+    db.flush()
+
+    if body.keys:
+        for idx, k in enumerate(body.keys):
+            raw_k = k.api_key.strip()
+            if not raw_k:
+                continue
+            db.add(
+                ProviderKey(
+                    provider_id=p.id,
+                    label=k.label.strip(),
+                    api_key_encrypted=encrypt_secret(raw_k),
+                    api_key_masked=mask_secret(raw_k),
+                    enabled=k.enabled,
+                    position=idx,
+                    weight=k.weight,
+                )
+            )
+    elif raw_primary:
+        db.add(
+            ProviderKey(
+                provider_id=p.id,
+                label="Primary",
+                api_key_encrypted=encrypt_secret(raw_primary),
+                api_key_masked=mask_secret(raw_primary),
+                enabled=True,
+                position=0,
+                weight=1,
+            )
+        )
+
     db.commit()
-    db.refresh(p)
+    p = db.query(Provider).options(selectinload(Provider.keys)).filter(Provider.id == p.id).first()
     return _provider_to_out(p)
 
 
 @app.put("/api/admin/providers/{provider_id}", response_model=ProviderOut)
 def update_provider(provider_id: int, body: ProviderUpdate, db: Session = Depends(get_db)):
-    p = db.query(Provider).filter(Provider.id == provider_id).first()
+    p = db.query(Provider).options(selectinload(Provider.keys)).filter(Provider.id == provider_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Provider not found")
     if body.name is not None:
@@ -377,8 +476,39 @@ def update_provider(provider_id: int, body: ProviderUpdate, db: Session = Depend
     if body.base_url is not None:
         p.base_url = body.base_url.strip()
     if body.api_key is not None and body.api_key.strip():
-        p.api_key_encrypted = encrypt_secret(body.api_key.strip())
-        p.api_key_masked = mask_secret(body.api_key.strip())
+        raw_k = body.api_key.strip()
+        p.api_key_encrypted = encrypt_secret(raw_k)
+        p.api_key_masked = mask_secret(raw_k)
+        if p.keys:
+            first_k = sorted(p.keys, key=lambda x: (x.position, x.id))[0]
+            first_k.api_key_encrypted = encrypt_secret(raw_k)
+            first_k.api_key_masked = mask_secret(raw_k)
+        else:
+            db.add(
+                ProviderKey(
+                    provider_id=p.id,
+                    label="Primary",
+                    api_key_encrypted=encrypt_secret(raw_k),
+                    api_key_masked=mask_secret(raw_k),
+                    enabled=True,
+                    position=0,
+                    weight=1,
+                )
+            )
+    if body.key_routing is not None:
+        p.key_routing = body.key_routing
+    if body.sink_on_429 is not None:
+        p.sink_on_429 = body.sink_on_429
+    if body.balance_url is not None:
+        p.balance_url = body.balance_url.strip()
+    if body.balance_path is not None:
+        p.balance_path = body.balance_path.strip()
+    if body.balance_token is not None and body.balance_token.strip():
+        raw_bt = body.balance_token.strip()
+        p.balance_token_encrypted = encrypt_secret(raw_bt)
+        p.balance_token_masked = mask_secret(raw_bt)
+    if "low_balance_threshold" in body.model_fields_set:
+        p.low_balance_threshold = body.low_balance_threshold
     if body.models is not None:
         p.models = [m.strip() for m in body.models if m.strip()]
     if body.enabled is not None:
@@ -389,8 +519,121 @@ def update_provider(provider_id: int, body: ProviderUpdate, db: Session = Depend
         p.extra_config = body.extra_config
     cooldown_tracker.clear_provider(p.id)
     db.commit()
-    db.refresh(p)
+    p = db.query(Provider).options(selectinload(Provider.keys)).filter(Provider.id == p.id).first()
     return _provider_to_out(p)
+
+
+@app.post("/api/admin/providers/{provider_id}/keys", response_model=ProviderKeyOut, status_code=201)
+def add_provider_key(provider_id: int, body: ProviderKeyCreate, db: Session = Depends(get_db)):
+    p = db.query(Provider).options(selectinload(Provider.keys)).filter(Provider.id == provider_id).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="Provider not found")
+    raw_k = body.api_key.strip()
+    next_pos = max((k.position for k in p.keys), default=-1) + 1
+    row = ProviderKey(
+        provider_id=p.id,
+        label=body.label.strip(),
+        api_key_encrypted=encrypt_secret(raw_k),
+        api_key_masked=mask_secret(raw_k),
+        enabled=body.enabled,
+        position=next_pos,
+        weight=body.weight,
+    )
+    db.add(row)
+    if not p.api_key_encrypted:
+        p.api_key_encrypted = row.api_key_encrypted
+        p.api_key_masked = row.api_key_masked
+    db.commit()
+    db.refresh(row)
+    return _key_to_out(row, p.low_balance_threshold)
+
+
+@app.put("/api/admin/providers/{provider_id}/keys/{key_id}", response_model=ProviderKeyOut)
+def update_provider_key(provider_id: int, key_id: int, body: ProviderKeyUpdate, db: Session = Depends(get_db)):
+    p = db.query(Provider).filter(Provider.id == provider_id).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="Provider not found")
+    row = db.query(ProviderKey).filter(ProviderKey.id == key_id, ProviderKey.provider_id == provider_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Provider key not found")
+    if body.label is not None:
+        row.label = body.label.strip()
+    # Replace-only: plaintext is never returned, only overwritten when a new non-empty value is submitted
+    if body.api_key is not None and body.api_key.strip():
+        raw_k = body.api_key.strip()
+        row.api_key_encrypted = encrypt_secret(raw_k)
+        row.api_key_masked = mask_secret(raw_k)
+    if body.enabled is not None:
+        row.enabled = body.enabled
+    if body.weight is not None:
+        row.weight = body.weight
+    if body.position is not None:
+        row.position = body.position
+    cooldown_tracker.clear_provider(provider_id)
+    db.commit()
+    db.refresh(row)
+    return _key_to_out(row, p.low_balance_threshold)
+
+
+@app.delete("/api/admin/providers/{provider_id}/keys/{key_id}")
+def delete_provider_key(provider_id: int, key_id: int, db: Session = Depends(get_db)):
+    row = db.query(ProviderKey).filter(ProviderKey.id == key_id, ProviderKey.provider_id == provider_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Provider key not found")
+    db.delete(row)
+    db.commit()
+    return {"deleted": True}
+
+
+@app.post("/api/admin/providers/{provider_id}/balance")
+async def check_provider_balance(provider_id: int, db: Session = Depends(get_db)):
+    p = db.query(Provider).options(selectinload(Provider.keys)).filter(Provider.id == provider_id).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="Provider not found")
+    if not p.keys:
+        raise HTTPException(status_code=400, detail="Provider has no API keys configured")
+
+    results = []
+    for k in sorted(p.keys, key=lambda x: (x.position, x.id)):
+        res = await query_key_balance(p, k)
+        results.append(
+            {
+                "key_id": k.id,
+                "label": k.label,
+                "masked": k.api_key_masked,
+                "ok": res.ok,
+                "balance": res.balance,
+                "numeric": res.numeric,
+                "detail": res.detail,
+                "error": res.error,
+                "low_balance_triggered": res.low_balance_triggered,
+            }
+        )
+    db.commit()
+    return {"provider_id": p.id, "results": results}
+
+
+@app.post("/api/admin/providers/{provider_id}/keys/{key_id}/balance")
+async def check_single_key_balance(provider_id: int, key_id: int, db: Session = Depends(get_db)):
+    p = db.query(Provider).filter(Provider.id == provider_id).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="Provider not found")
+    k = db.query(ProviderKey).filter(ProviderKey.id == key_id, ProviderKey.provider_id == provider_id).first()
+    if not k:
+        raise HTTPException(status_code=404, detail="Provider key not found")
+    res = await query_key_balance(p, k)
+    db.commit()
+    return {
+        "key_id": k.id,
+        "label": k.label,
+        "masked": k.api_key_masked,
+        "ok": res.ok,
+        "balance": res.balance,
+        "numeric": res.numeric,
+        "detail": res.detail,
+        "error": res.error,
+        "low_balance_triggered": res.low_balance_triggered,
+    }
 
 
 @app.delete("/api/admin/providers/{provider_id}")
@@ -405,17 +648,19 @@ def delete_provider(provider_id: int, db: Session = Depends(get_db)):
 
 @app.post("/api/admin/providers/{provider_id}/test")
 async def test_provider(provider_id: int, db: Session = Depends(get_db)):
-    p = db.query(Provider).filter(Provider.id == provider_id).first()
+    p = db.query(Provider).options(selectinload(Provider.keys)).filter(Provider.id == provider_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Provider not found")
     model_id = p.models[0] if p.models else "gpt-4o-mini"
+    enabled_keys = [k for k in sorted(p.keys or [], key=lambda x: (x.position, x.id)) if k.enabled]
+    key_enc = enabled_keys[0].api_key_encrypted if enabled_keys else p.api_key_encrypted
     cand = RouteCandidate(
         provider_id=p.id,
         provider_slug=p.slug,
         provider_name=p.name,
         protocol=p.protocol,
         base_url=p.base_url,
-        api_key_encrypted=p.api_key_encrypted,
+        api_key_encrypted=key_enc,
         timeout_seconds=min(15.0, p.timeout_seconds),
         extra_config=p.extra_config or {},
         model_id=model_id,
@@ -818,3 +1063,97 @@ async def playground_chat(body: PlaygroundChatRequest, db: Session = Depends(get
         return result
     except GatewayHttpError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
+# --- SMTP Email Alerting ---
+
+def _alert_cfg_to_out(cfg: AlertConfig | None) -> AlertConfigOut:
+    if cfg is None:
+        return AlertConfigOut(
+            enabled=False,
+            smtp_host="",
+            smtp_port=587,
+            smtp_username="",
+            smtp_password_masked="",
+            has_smtp_password=False,
+            use_tls=True,
+            use_ssl=False,
+            from_email="",
+            to_emails=[],
+            cooldown_minutes=15,
+            alert_on_failover=True,
+            alert_on_all_failed=True,
+            alert_on_low_balance=True,
+        )
+    return AlertConfigOut(
+        enabled=cfg.enabled,
+        smtp_host=cfg.smtp_host,
+        smtp_port=cfg.smtp_port,
+        smtp_username=cfg.smtp_username,
+        smtp_password_masked=cfg.smtp_password_masked,
+        has_smtp_password=bool(cfg.smtp_password_encrypted),
+        use_tls=cfg.use_tls,
+        use_ssl=cfg.use_ssl,
+        from_email=cfg.from_email,
+        to_emails=list(cfg.to_emails or []),
+        cooldown_minutes=cfg.cooldown_minutes,
+        alert_on_failover=cfg.alert_on_failover,
+        alert_on_all_failed=cfg.alert_on_all_failed,
+        alert_on_low_balance=cfg.alert_on_low_balance,
+    )
+
+
+@app.get("/api/admin/alerts/config", response_model=AlertConfigOut)
+def get_alert_config(db: Session = Depends(get_db)):
+    cfg = db.query(AlertConfig).filter(AlertConfig.id == 1).first()
+    return _alert_cfg_to_out(cfg)
+
+
+@app.put("/api/admin/alerts/config", response_model=AlertConfigOut)
+def update_alert_config(body: AlertConfigUpdate, db: Session = Depends(get_db)):
+    cfg = db.query(AlertConfig).filter(AlertConfig.id == 1).first()
+    if cfg is None:
+        cfg = AlertConfig(id=1)
+        db.add(cfg)
+    if body.enabled is not None:
+        cfg.enabled = body.enabled
+    if body.smtp_host is not None:
+        cfg.smtp_host = body.smtp_host.strip()
+    if body.smtp_port is not None:
+        cfg.smtp_port = body.smtp_port
+    if body.smtp_username is not None:
+        cfg.smtp_username = body.smtp_username.strip()
+    # Replace-only SMTP password: never returned in plaintext
+    if body.smtp_password is not None and body.smtp_password.strip():
+        raw_pw = body.smtp_password.strip()
+        cfg.smtp_password_encrypted = encrypt_secret(raw_pw)
+        cfg.smtp_password_masked = mask_secret(raw_pw)
+    if body.use_tls is not None:
+        cfg.use_tls = body.use_tls
+    if body.use_ssl is not None:
+        cfg.use_ssl = body.use_ssl
+    if body.from_email is not None:
+        cfg.from_email = body.from_email.strip()
+    if body.to_emails is not None:
+        cfg.to_emails = [e.strip() for e in body.to_emails if e.strip()]
+    if body.cooldown_minutes is not None:
+        cfg.cooldown_minutes = body.cooldown_minutes
+    if body.alert_on_failover is not None:
+        cfg.alert_on_failover = body.alert_on_failover
+    if body.alert_on_all_failed is not None:
+        cfg.alert_on_all_failed = body.alert_on_all_failed
+    if body.alert_on_low_balance is not None:
+        cfg.alert_on_low_balance = body.alert_on_low_balance
+    db.commit()
+    db.refresh(cfg)
+    return _alert_cfg_to_out(cfg)
+
+
+@app.post("/api/admin/alerts/test")
+async def test_alert_email(db: Session = Depends(get_db)):
+    return await alert_manager.send_test_email(db)
+
+
+@app.get("/api/admin/alerts/logs", response_model=list[AlertLogOut])
+def list_alert_logs(limit: int = 30, db: Session = Depends(get_db)):
+    return db.query(AlertLog).order_by(desc(AlertLog.created_at)).limit(min(limit, 100)).all()

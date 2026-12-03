@@ -5,6 +5,7 @@ import {
   Server,
   BarChart3,
   Shield,
+  Mail,
   Sun,
   Moon,
   RefreshCw,
@@ -12,6 +13,8 @@ import {
 } from "lucide-react";
 import {
   api,
+  type AlertConfig,
+  type AlertLogItem,
   type ApiKeyItem,
   type GatewayRequestLog,
   type OverviewStats,
@@ -26,10 +29,11 @@ import { RoutingGroupsPage } from "@/pages/RoutingGroupsPage";
 import { GatewayPage } from "@/pages/GatewayPage";
 import { UsagePage } from "@/pages/UsagePage";
 import { MaskingPage } from "@/pages/MaskingPage";
+import { AlertsPage } from "@/pages/AlertsPage";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
-type ViewId = "providers" | "groups" | "gateway" | "usage" | "masking";
+type ViewId = "providers" | "groups" | "gateway" | "usage" | "masking" | "alerts";
 
 interface NavItem {
   id: ViewId;
@@ -54,6 +58,8 @@ export default function App() {
   const [maskingConfig, setMaskingConfig] = useState<RedactionConfig | null>(null);
   const [maskingRules, setMaskingRules] = useState<RedactionRule[]>([]);
   const [requests, setRequests] = useState<GatewayRequestLog[]>([]);
+  const [alertConfig, setAlertConfig] = useState<AlertConfig | null>(null);
+  const [alertLogs, setAlertLogs] = useState<AlertLogItem[]>([]);
   const [backendOnline, setBackendOnline] = useState(true);
   const [loading, setLoading] = useState(true);
 
@@ -70,7 +76,7 @@ export default function App() {
 
   const refreshAll = useCallback(async () => {
     try {
-      const [ov, provs, grps, keys, mcfg, mrules, reqs] = await Promise.all([
+      const [ov, provs, grps, keys, mcfg, mrules, reqs, acfg, alogs] = await Promise.all([
         api.getOverview(),
         api.listProviders(),
         api.listGroups(),
@@ -78,6 +84,8 @@ export default function App() {
         api.getMaskingConfig(),
         api.listMaskingRules(),
         api.listRequests(50),
+        api.getAlertConfig(),
+        api.listAlertLogs(30),
       ]);
       setStats(ov);
       setProviders(provs);
@@ -86,6 +94,8 @@ export default function App() {
       setMaskingConfig(mcfg);
       setMaskingRules(mrules);
       setRequests(reqs);
+      setAlertConfig(acfg);
+      setAlertLogs(alogs);
       setBackendOnline(true);
     } catch {
       setBackendOnline(false);
@@ -104,6 +114,7 @@ export default function App() {
     { id: "gateway", label: t("navGateway"), icon: Server, section: "Models", count: apiKeys.length },
     { id: "usage", label: t("navUsage"), icon: BarChart3, section: "Insights", count: stats?.requests_total },
     { id: "masking", label: t("navMasking"), icon: Shield, section: "Insights" },
+    { id: "alerts", label: locale === "zh" ? "邮件告警" : "Alerts", icon: Mail, section: "Insights" },
   ];
 
   const sections: Array<{ key: "Models" | "Insights"; label: string }> = [
@@ -174,6 +185,15 @@ export default function App() {
                                 : "var(--muted-foreground)",
                             }}
                           />
+                        ) : item.id === "alerts" ? (
+                          <span
+                            className="h-1.5 w-1.5 rounded-full"
+                            style={{
+                              backgroundColor: alertConfig?.enabled
+                                ? "var(--status-green)"
+                                : "var(--muted-foreground)",
+                            }}
+                          />
                         ) : item.count !== undefined ? (
                           <span className="text-[11px] text-muted-foreground tabular-nums">{item.count}</span>
                         ) : null}
@@ -231,6 +251,7 @@ export default function App() {
           {view === "gateway" && <GatewayPage apiKeys={apiKeys} groups={groups} onRefresh={refreshAll} />}
           {view === "usage" && <UsagePage stats={stats} requests={requests} onRefresh={refreshAll} />}
           {view === "masking" && <MaskingPage config={maskingConfig} rules={maskingRules} onRefresh={refreshAll} />}
+          {view === "alerts" && <AlertsPage config={alertConfig} logs={alertLogs} onRefresh={refreshAll} />}
         </div>
       </main>
     </div>

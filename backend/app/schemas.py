@@ -7,6 +7,49 @@ from pydantic import BaseModel, Field
 
 # --- Providers ---
 
+class ProviderKeyIn(BaseModel):
+    label: str = ""
+    api_key: str = ""
+    enabled: bool = True
+    weight: int = Field(default=1, ge=1, le=1000)
+
+
+class ProviderKeyCreate(BaseModel):
+    label: str = ""
+    api_key: str = Field(..., min_length=1)
+    enabled: bool = True
+    weight: int = Field(default=1, ge=1, le=1000)
+
+
+class ProviderKeyUpdate(BaseModel):
+    label: str | None = None
+    api_key: str | None = None
+    enabled: bool | None = None
+    weight: int | None = Field(default=None, ge=1, le=1000)
+    position: int | None = Field(default=None, ge=0)
+
+
+class ProviderKeyOut(BaseModel):
+    id: int
+    provider_id: int
+    label: str
+    api_key_masked: str
+    enabled: bool
+    position: int
+    weight: int
+    request_count: int
+    last_balance: str | None = None
+    last_balance_numeric: float | None = None
+    last_balance_detail: str | None = None
+    last_balance_error: str | None = None
+    last_balance_at: datetime | None = None
+    is_low_balance: bool = False
+    in_cooldown: bool = False
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
 class ProviderCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     slug: str = Field(..., min_length=1, max_length=80, pattern=r"^[a-z0-9][a-z0-9_-]*$")
@@ -14,6 +57,13 @@ class ProviderCreate(BaseModel):
     protocol: Literal["openai_compatible", "anthropic", "gemini", "litellm_native", "mock"] = "openai_compatible"
     base_url: str = ""
     api_key: str = ""
+    keys: list[ProviderKeyIn] = Field(default_factory=list)
+    key_routing: Literal["order", "rotate", "weighted", "least_used"] = "order"
+    sink_on_429: bool = False
+    balance_url: str = ""
+    balance_path: str = ""
+    balance_token: str = ""
+    low_balance_threshold: float | None = Field(default=None, ge=0)
     models: list[str] = Field(default_factory=list)
     enabled: bool = True
     timeout_seconds: float = Field(default=30.0, ge=1.0, le=300.0)
@@ -26,6 +76,12 @@ class ProviderUpdate(BaseModel):
     protocol: Literal["openai_compatible", "anthropic", "gemini", "litellm_native", "mock"] | None = None
     base_url: str | None = None
     api_key: str | None = None
+    key_routing: Literal["order", "rotate", "weighted", "least_used"] | None = None
+    sink_on_429: bool | None = None
+    balance_url: str | None = None
+    balance_path: str | None = None
+    balance_token: str | None = None
+    low_balance_threshold: float | None = None
     models: list[str] | None = None
     enabled: bool | None = None
     timeout_seconds: float | None = Field(default=None, ge=1.0, le=300.0)
@@ -41,6 +97,14 @@ class ProviderOut(BaseModel):
     base_url: str
     api_key_masked: str
     has_api_key: bool
+    key_routing: str = "order"
+    sink_on_429: bool = False
+    balance_url: str = ""
+    balance_path: str = ""
+    balance_token_masked: str = ""
+    has_balance_token: bool = False
+    low_balance_threshold: float | None = None
+    keys: list[ProviderKeyOut] = Field(default_factory=list)
     models: list[str]
     enabled: bool
     timeout_seconds: float
@@ -287,3 +351,52 @@ class PlaygroundChatRequest(BaseModel):
     session_id: str = "playground-session"
     stream: bool = False
     api_key: str | None = None
+
+
+# --- SMTP Email Alerting ---
+
+class AlertConfigUpdate(BaseModel):
+    enabled: bool | None = None
+    smtp_host: str | None = None
+    smtp_port: int | None = Field(default=None, ge=1, le=65535)
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    use_tls: bool | None = None
+    use_ssl: bool | None = None
+    from_email: str | None = None
+    to_emails: list[str] | None = None
+    cooldown_minutes: int | None = Field(default=None, ge=1, le=1440)
+    alert_on_failover: bool | None = None
+    alert_on_all_failed: bool | None = None
+    alert_on_low_balance: bool | None = None
+
+
+class AlertConfigOut(BaseModel):
+    enabled: bool
+    smtp_host: str
+    smtp_port: int
+    smtp_username: str
+    smtp_password_masked: str
+    has_smtp_password: bool
+    use_tls: bool
+    use_ssl: bool
+    from_email: str
+    to_emails: list[str]
+    cooldown_minutes: int
+    alert_on_failover: bool
+    alert_on_all_failed: bool
+    alert_on_low_balance: bool
+
+
+class AlertLogOut(BaseModel):
+    id: int
+    event_type: str
+    severity: str
+    subject: str
+    message: str
+    recipients: list[str]
+    status: str
+    error_message: str | None = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}

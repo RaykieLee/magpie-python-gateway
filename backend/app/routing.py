@@ -14,11 +14,13 @@ from typing import Any, AsyncIterator
 import litellm
 from sqlalchemy.orm import Session
 
+from .alerts import alert_manager
 from .crypto import decrypt_secret
 from .models import (
     ApiKey,
     GatewayRequest,
     Provider,
+    ProviderKey,
     RedactionConfig,
     RedactionRule,
     RequestAttempt,
@@ -61,6 +63,8 @@ class RouteCandidate:
     model_id: str
     weight: int = 100
     vendor: str = ""
+    key_id: int | None = None
+    key_label: str = ""
 
 
 class RateLimiter:
@@ -84,38 +88,72 @@ class RateLimiter:
 
 
 class CooldownTracker:
-    """Tracks temporary cooldown windows after upstream 429/5xx failures."""
+    """Tracks temporary per-key cooldown windows and Magpie-style Sink-on-429 demotion."""
 
     def __init__(self, default_cooldown_seconds: float = 20.0) -> None:
         self._lock = threading.Lock()
         self._default_seconds = default_cooldown_seconds
-        self._until: dict[tuple[int, str], float] = {}
+        self._until: dict[tuple[int, int, str], float] = {}
+        # provider_id -> set of key_ids recently rate-limited (sunk to back of order)
+        self._sunk: dict[int, list[int]] = {}
 
-    def mark_failed(self, provider_id: int, model_id: str, seconds: float | None = None) -> None:
+    def mark_failed(
+        self,
+        provider_id: int,
+        model_id: str,
+        key_id: int | None = None,
+        status_code: int = 500,
+        sink_on_429: bool = False,
+        seconds: float | None = None,
+    ) -> None:
         dur = seconds if seconds is not None else self._default_seconds
+        kid = key_id or 0
         with self._lock:
-            self._until[(provider_id, model_id)] = time.time() + dur
+            self._until[(provider_id, kid, model_id)] = time.time() + dur
+            if sink_on_429 and status_code == 429 and kid > 0:
+                sunk_list = self._sunk.setdefault(provider_id, [])
+                if kid in sunk_list:
+                    sunk_list.remove(kid)
+                sunk_list.append(kid)
 
-    def is_in_cooldown(self, provider_id: int, model_id: str) -> bool:
+    def is_in_cooldown(self, provider_id: int, model_id: str, key_id: int | None = None) -> bool:
         now = time.time()
+        kid = key_id or 0
         with self._lock:
-            exp = self._until.get((provider_id, model_id))
+            exp = self._until.get((provider_id, kid, model_id))
             if exp is None:
                 return False
             if exp <= now:
-                self._until.pop((provider_id, model_id), None)
+                self._until.pop((provider_id, kid, model_id), None)
                 return False
             return True
+
+    def sink_rank(self, provider_id: int, key_id: int | None) -> int:
+        if not key_id:
+            return 0
+        with self._lock:
+            sunk_list = self._sunk.get(provider_id) or []
+            if key_id not in sunk_list:
+                return 0
+            return sunk_list.index(key_id) + 1
 
     def provider_has_cooldown(self, provider_id: int) -> bool:
         now = time.time()
         with self._lock:
-            return any(pid == provider_id and exp > now for (pid, _), exp in self._until.items())
+            return any(pid == provider_id and exp > now for (pid, _, _), exp in self._until.items())
+
+    def key_has_cooldown(self, provider_id: int, key_id: int) -> bool:
+        now = time.time()
+        with self._lock:
+            return any(
+                pid == provider_id and kid == key_id and exp > now for (pid, kid, _), exp in self._until.items()
+            )
 
     def clear_provider(self, provider_id: int) -> None:
         with self._lock:
             for k in [k for k in self._until if k[0] == provider_id]:
                 self._until.pop(k, None)
+            self._sunk.pop(provider_id, None)
 
 
 class RoundRobinState:
@@ -123,12 +161,12 @@ class RoundRobinState:
         self._lock = threading.Lock()
         self._counters: dict[str, int] = {}
 
-    def next_offset(self, group_slug: str, length: int) -> int:
+    def next_offset(self, scope_key: str, length: int) -> int:
         if length <= 1:
             return 0
         with self._lock:
-            idx = self._counters.get(group_slug, 0)
-            self._counters[group_slug] = (idx + 1) % length
+            idx = self._counters.get(scope_key, 0)
+            self._counters[scope_key] = (idx + 1) % length
             return idx
 
 
@@ -146,6 +184,78 @@ def _weighted_order(candidates: list[RouteCandidate]) -> list[RouteCandidate]:
         ordered.append(chosen)
         pool.remove(chosen)
     return ordered
+
+
+def _expand_provider_keys(p: Provider, model_id: str, member_weight: int = 100) -> list[RouteCandidate]:
+    """
+    Expand a provider into ordered per-key candidates using Magpie's key_routing modes:
+      - 'order': in saved position order (failover on error)
+      - 'rotate': round-robin across enabled keys
+      - 'weighted': weighted random by each key's weight
+      - 'least_used': lowest request_count first
+    Respects sink_on_429 (demotes recently 429'd keys to the back for non-rotate modes) and per-key cooldown.
+    """
+    enabled_keys = [k for k in sorted(p.keys or [], key=lambda x: (x.position, x.id)) if k.enabled]
+    if not enabled_keys:
+        # Fallback to legacy single api_key_encrypted on Provider
+        return [
+            RouteCandidate(
+                provider_id=p.id,
+                provider_slug=p.slug,
+                provider_name=p.name,
+                protocol=p.protocol,
+                base_url=p.base_url,
+                api_key_encrypted=p.api_key_encrypted,
+                timeout_seconds=p.timeout_seconds,
+                extra_config=p.extra_config or {},
+                model_id=model_id,
+                weight=member_weight,
+                vendor=p.vendor or "",
+            )
+        ]
+
+    mode = (p.key_routing or "order").lower()
+    if mode == "rotate":
+        offset = rr_state.next_offset(f"provider_key:{p.id}", len(enabled_keys))
+        ordered_keys = enabled_keys[offset:] + enabled_keys[:offset]
+    elif mode == "least_used":
+        ordered_keys = sorted(enabled_keys, key=lambda k: (k.request_count, k.position, k.id))
+    elif mode == "weighted":
+        pool = list(enabled_keys)
+        ordered_keys = []
+        while pool:
+            ws = [max(1, k.weight) for k in pool]
+            chosen = random.choices(pool, weights=ws, k=1)[0]
+            ordered_keys.append(chosen)
+            pool.remove(chosen)
+    else:
+        ordered_keys = enabled_keys
+
+    # Apply Magpie's Sink-on-429 for non-rotate modes
+    if p.sink_on_429 and mode != "rotate":
+        ordered_keys = sorted(ordered_keys, key=lambda k: cooldown_tracker.sink_rank(p.id, k.id))
+
+    candidates = [
+        RouteCandidate(
+            provider_id=p.id,
+            provider_slug=p.slug,
+            provider_name=f"{p.name} ({k.label})" if k.label else p.name,
+            protocol=p.protocol,
+            base_url=p.base_url,
+            api_key_encrypted=k.api_key_encrypted,
+            timeout_seconds=p.timeout_seconds,
+            extra_config=p.extra_config or {},
+            model_id=model_id,
+            weight=member_weight,
+            vendor=p.vendor or "",
+            key_id=k.id,
+            key_label=k.label,
+        )
+        for k in ordered_keys
+    ]
+    healthy = [c for c in candidates if not cooldown_tracker.is_in_cooldown(c.provider_id, c.model_id, c.key_id)]
+    cooling = [c for c in candidates if cooldown_tracker.is_in_cooldown(c.provider_id, c.model_id, c.key_id)]
+    return healthy + cooling
 
 
 def resolve_candidates(
@@ -169,44 +279,39 @@ def resolve_candidates(
                 f"API key '{api_key.name if api_key else ''}' is not permitted to access route group '{group.slug}'",
                 "permission_denied",
             )
-        raw_candidates: list[RouteCandidate] = []
-        for member in sorted(group.members, key=lambda m: m.position):
-            if not member.enabled or not member.provider or not member.provider.enabled:
-                continue
-            p = member.provider
-            raw_candidates.append(
-                RouteCandidate(
-                    provider_id=p.id,
-                    provider_slug=p.slug,
-                    provider_name=p.name,
-                    protocol=p.protocol,
-                    base_url=p.base_url,
-                    api_key_encrypted=p.api_key_encrypted,
-                    timeout_seconds=p.timeout_seconds,
-                    extra_config=p.extra_config or {},
-                    model_id=member.model_id,
-                    weight=member.weight,
-                    vendor=p.vendor or "",
-                )
-            )
-        if not raw_candidates:
+        enabled_members = [
+            m for m in sorted(group.members, key=lambda m: m.position)
+            if m.enabled and m.provider and m.provider.enabled
+        ]
+        if not enabled_members:
             raise GatewayHttpError(
                 503,
                 f"Route group '{group.slug}' has no enabled upstream candidates",
                 "no_candidates",
             )
 
+        # Order group members first by group strategy
         if group.strategy == "weighted":
-            ordered = _weighted_order(raw_candidates)
+            pool = list(enabled_members)
+            ordered_members = []
+            while pool:
+                ws = [max(1, m.weight) for m in pool]
+                chosen = random.choices(pool, weights=ws, k=1)[0]
+                ordered_members.append(chosen)
+                pool.remove(chosen)
         elif group.strategy == "round_robin":
-            offset = rr_state.next_offset(group.slug, len(raw_candidates))
-            ordered = raw_candidates[offset:] + raw_candidates[:offset]
+            offset = rr_state.next_offset(group.slug, len(enabled_members))
+            ordered_members = enabled_members[offset:] + enabled_members[:offset]
         else:
-            ordered = raw_candidates
+            ordered_members = enabled_members
 
-        # Deprioritize candidates currently in cooldown, but keep them as last resort
-        healthy = [c for c in ordered if not cooldown_tracker.is_in_cooldown(c.provider_id, c.model_id)]
-        cooling = [c for c in ordered if cooldown_tracker.is_in_cooldown(c.provider_id, c.model_id)]
+        # Expand each member's provider into its ordered multi-key candidates
+        expanded: list[RouteCandidate] = []
+        for m in ordered_members:
+            expanded.extend(_expand_provider_keys(m.provider, m.model_id, m.weight))
+
+        healthy = [c for c in expanded if not cooldown_tracker.is_in_cooldown(c.provider_id, c.model_id, c.key_id)]
+        cooling = [c for c in expanded if cooldown_tracker.is_in_cooldown(c.provider_id, c.model_id, c.key_id)]
         return group.slug, healthy + cooling, bool(group.semantic_pii_enabled)
 
     # 2. Direct provider_slug/model_id syntax
@@ -221,20 +326,7 @@ def resolve_candidates(
         p = db.query(Provider).filter(Provider.slug == slug, Provider.enabled.is_(True)).first()
         if p is None:
             raise GatewayHttpError(404, f"Provider '{slug}' not found or disabled", "model_not_found")
-        return None, [
-            RouteCandidate(
-                provider_id=p.id,
-                provider_slug=p.slug,
-                provider_name=p.name,
-                protocol=p.protocol,
-                base_url=p.base_url,
-                api_key_encrypted=p.api_key_encrypted,
-                timeout_seconds=p.timeout_seconds,
-                extra_config=p.extra_config or {},
-                model_id=model_id,
-                vendor=p.vendor or "",
-            )
-        ], False
+        return None, _expand_provider_keys(p, model_id), False
 
     # 3. Fallback search across enabled providers' model lists
     if allowed_groups:
@@ -244,22 +336,10 @@ def resolve_candidates(
             "permission_denied",
         )
     providers = db.query(Provider).filter(Provider.enabled.is_(True)).all()
-    matches = [
-        RouteCandidate(
-            provider_id=p.id,
-            provider_slug=p.slug,
-            provider_name=p.name,
-            protocol=p.protocol,
-            base_url=p.base_url,
-            api_key_encrypted=p.api_key_encrypted,
-            timeout_seconds=p.timeout_seconds,
-            extra_config=p.extra_config or {},
-            model_id=requested_model,
-            vendor=p.vendor or "",
-        )
-        for p in providers
-        if requested_model in (p.models or [])
-    ]
+    matches: list[RouteCandidate] = []
+    for p in providers:
+        if requested_model in (p.models or []):
+            matches.extend(_expand_provider_keys(p, requested_model))
     if not matches:
         raise GatewayHttpError(404, f"Model or route group '{requested_model}' not found", "model_not_found")
     return None, matches, False
@@ -682,7 +762,26 @@ async def execute_non_stream_chat(
                 api_key.total_tokens += total_t
                 api_key.last_used_at = datetime.now(timezone.utc)
 
+            if cand.key_id is not None:
+                pkey = db.query(ProviderKey).filter(ProviderKey.id == cand.key_id).first()
+                if pkey is not None:
+                    pkey.request_count += 1
+
             db.commit()
+
+            # Emit async SMTP warning if failover occurred
+            if idx > 1 and attempts_trace:
+                first_fail = attempts_trace[0]
+                alert_manager.emit_failover(
+                    route_name=resolved_group or requested_model,
+                    failed_provider=first_fail["provider_name"],
+                    failed_model=first_fail["model_id"],
+                    http_status=int(first_fail["http_status"]),
+                    error_msg=str(first_fail.get("error_message") or ""),
+                    fallback_provider=cand.provider_name,
+                    fallback_model=cand.model_id,
+                    request_id=req_id,
+                )
 
             return {
                 "request_id": req_id,
@@ -712,8 +811,15 @@ async def execute_non_stream_chat(
         except UpstreamError as err:
             att_ms = int((time.perf_counter() - att_start) * 1000)
             last_error = err
-            if err.status_code in (429, 500, 502, 503, 504):
-                cooldown_tracker.mark_failed(cand.provider_id, cand.model_id)
+            if err.status_code in (401, 402, 429, 500, 502, 503, 504):
+                p_row = db.query(Provider).filter(Provider.id == cand.provider_id).first()
+                cooldown_tracker.mark_failed(
+                    cand.provider_id,
+                    cand.model_id,
+                    key_id=cand.key_id,
+                    status_code=err.status_code,
+                    sink_on_429=bool(p_row.sink_on_429) if p_row else False,
+                )
 
             attempt = RequestAttempt(
                 request_id=req_id,
@@ -750,6 +856,13 @@ async def execute_non_stream_chat(
     gw_req.error_message = last_error.message if last_error else "All upstream candidates failed"
     gw_req.latency_ms = int((time.perf_counter() - started) * 1000)
     db.commit()
+    alert_manager.emit_all_failed(
+        route_name=resolved_group or requested_model,
+        http_status=gw_req.http_status,
+        error_msg=gw_req.error_message or "All upstream candidates failed",
+        attempts_count=len(attempts_trace),
+        request_id=req_id,
+    )
     raise GatewayHttpError(
         gw_req.http_status,
         gw_req.error_message or "All upstream candidates failed",
@@ -823,6 +936,7 @@ async def prepare_stream_chat(
     chosen_attempt_idx = 0
     chosen_att_start = time.perf_counter()
     last_error: UpstreamError | None = None
+    first_fail_info: dict[str, Any] | None = None
 
     for idx, cand in enumerate(candidates, start=1):
         att_start = time.perf_counter()
@@ -838,8 +952,22 @@ async def prepare_stream_chat(
             last_error = UpstreamError(502, "Upstream returned empty stream", "empty_stream", True)
         except UpstreamError as err:
             last_error = err
-            if err.status_code in (429, 500, 502, 503, 504):
-                cooldown_tracker.mark_failed(cand.provider_id, cand.model_id)
+            if first_fail_info is None:
+                first_fail_info = {
+                    "provider_name": cand.provider_name,
+                    "model_id": cand.model_id,
+                    "http_status": err.status_code,
+                    "error_message": err.message,
+                }
+            if err.status_code in (401, 402, 429, 500, 502, 503, 504):
+                p_row = db.query(Provider).filter(Provider.id == cand.provider_id).first()
+                cooldown_tracker.mark_failed(
+                    cand.provider_id,
+                    cand.model_id,
+                    key_id=cand.key_id,
+                    status_code=err.status_code,
+                    sink_on_429=bool(p_row.sink_on_429) if p_row else False,
+                )
             db.add(
                 RequestAttempt(
                     request_id=req_id,
@@ -864,10 +992,35 @@ async def prepare_stream_chat(
         gw_req.error_message = last_error.message if last_error else "All upstream candidates failed"
         gw_req.latency_ms = int((time.perf_counter() - started) * 1000)
         db.commit()
+        alert_manager.emit_all_failed(
+            route_name=resolved_group or requested_model,
+            http_status=gw_req.http_status,
+            error_msg=gw_req.error_message or "All upstream candidates failed",
+            attempts_count=len(candidates),
+            request_id=req_id,
+        )
         raise GatewayHttpError(
             gw_req.http_status,
             gw_req.error_message or "All upstream candidates failed",
             last_error.error_type if last_error else "upstream_failed",
+        )
+
+    if chosen_cand.key_id is not None:
+        pkey = db.query(ProviderKey).filter(ProviderKey.id == chosen_cand.key_id).first()
+        if pkey is not None:
+            pkey.request_count += 1
+            db.commit()
+
+    if chosen_attempt_idx > 1 and first_fail_info is not None:
+        alert_manager.emit_failover(
+            route_name=resolved_group or requested_model,
+            failed_provider=first_fail_info["provider_name"],
+            failed_model=first_fail_info["model_id"],
+            http_status=int(first_fail_info["http_status"]),
+            error_msg=str(first_fail_info["error_message"]),
+            fallback_provider=chosen_cand.provider_name,
+            fallback_model=chosen_cand.model_id,
+            request_id=req_id,
         )
 
     ttft_ms = int((time.perf_counter() - started) * 1000)

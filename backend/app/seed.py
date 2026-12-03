@@ -5,8 +5,10 @@ from sqlalchemy.orm import Session
 
 from .crypto import encrypt_secret, hash_api_key, mask_secret
 from .models import (
+    AlertConfig,
     ApiKey,
     Provider,
+    ProviderKey,
     RedactionConfig,
     RedactionRule,
     RouteGroup,
@@ -325,3 +327,43 @@ def seed_initial_data(db: Session) -> None:
             )
         )
         db.commit()
+
+    # 6. AlertConfig singleton (SMTP)
+    if db.query(AlertConfig).filter(AlertConfig.id == 1).first() is None:
+        db.add(AlertConfig(id=1, enabled=False, smtp_port=587, use_tls=True, cooldown_minutes=15))
+        db.commit()
+
+    # 7. Ensure every existing Provider has at least one ProviderKey row & *** mask format
+    for p in db.query(Provider).all():
+        if p.api_key_masked and "••••" in p.api_key_masked:
+            p.api_key_masked = p.api_key_masked.replace("••••", "***")
+        if len(p.keys) == 0 and p.api_key_encrypted:
+            db.add(
+                ProviderKey(
+                    provider_id=p.id,
+                    label="Primary" if p.slug != "mock-flaky" else "Flaky Key",
+                    api_key_encrypted=p.api_key_encrypted,
+                    api_key_masked=p.api_key_masked or "***",
+                    enabled=True,
+                    position=0,
+                    weight=1,
+                )
+            )
+            # Seed a second key on mock-openai so multi-key routing is ready to demo
+            if p.slug == "mock-openai":
+                second_raw = "sk-mock-openai-backup-0009"
+                db.add(
+                    ProviderKey(
+                        provider_id=p.id,
+                        label="Team Backup",
+                        api_key_encrypted=encrypt_secret(second_raw),
+                        api_key_masked=mask_secret(second_raw),
+                        enabled=True,
+                        position=1,
+                        weight=1,
+                    )
+                )
+                p.low_balance_threshold = 10.0
+            if p.slug == "mock-flaky":
+                p.low_balance_threshold = 5.0
+    db.commit()

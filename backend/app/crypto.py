@@ -28,9 +28,11 @@ def decrypt_secret(ciphertext: str) -> str:
 def mask_secret(plaintext: str) -> str:
     if not plaintext:
         return ""
-    if len(plaintext) <= 8:
-        return "•" * len(plaintext)
-    return f"{plaintext[:4]}••••{plaintext[-4:]}"
+    if len(plaintext) <= 6:
+        return "***"
+    if len(plaintext) <= 10:
+        return f"{plaintext[:2]}***{plaintext[-2:]}"
+    return f"{plaintext[:4]}***{plaintext[-4:]}"
 
 
 def generate_api_key() -> tuple[str, str, str]:

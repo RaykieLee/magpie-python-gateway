@@ -244,3 +244,99 @@ def test_layered_tier2_semantic_pii_per_group():
         reply = d2["response"]["choices"][0]["message"]["content"]
         assert "张三" in reply
         assert "zhangsan@acme.io" in reply
+
+
+def test_multi_keys_replace_only_and_rotate():
+    with TestClient(app) as client:
+        provs = client.get("/api/admin/providers").json()
+        openai_p = next(p for p in provs if p["slug"] == "mock-openai")
+        assert len(openai_p["keys"]) >= 2
+        for k in openai_p["keys"]:
+            assert "***" in k["api_key_masked"]
+            assert "api_key_encrypted" not in k
+
+        # Add a 3rd key with note
+        raw_secret = "sk-my-super-secret-key-998877"
+        added = client.post(
+            f"/api/admin/providers/{openai_p['id']}/keys",
+            json={"label": "Dev Note", "api_key": raw_secret, "weight": 2},
+        )
+        assert added.status_code == 201
+        k3 = added.json()
+        assert k3["label"] == "Dev Note"
+        assert k3["api_key_masked"] == "sk-m***8877"
+        assert raw_secret not in json.dumps(k3)
+
+        # Update label only (leave api_key empty -> keeps existing mask)
+        upd_label = client.put(
+            f"/api/admin/providers/{openai_p['id']}/keys/{k3['id']}",
+            json={"label": "Updated Note"},
+        )
+        assert upd_label.status_code == 200
+        assert upd_label.json()["label"] == "Updated Note"
+        assert upd_label.json()["api_key_masked"] == "sk-m***8877"
+
+        # Replace key -> mask updates, plaintext never returned
+        new_raw = "sk-replaced-key-abcde1234"
+        upd_key = client.put(
+            f"/api/admin/providers/{openai_p['id']}/keys/{k3['id']}",
+            json={"api_key": new_raw},
+        )
+        assert upd_key.status_code == 200
+        assert upd_key.json()["api_key_masked"] == "sk-r***1234"
+        assert new_raw not in json.dumps(upd_key.json())
+
+        # Enable rotate key routing & verify requests alternate keys
+        client.put(f"/api/admin/providers/{openai_p['id']}", json={"key_routing": "rotate"})
+        r1 = client.post(
+            "/api/admin/playground/chat",
+            json={"model": "mock-openai/gpt-4o", "message": "hi 1"},
+        )
+        r2 = client.post(
+            "/api/admin/playground/chat",
+            json={"model": "mock-openai/gpt-4o", "message": "hi 2"},
+        )
+        assert r1.status_code == 200 and r2.status_code == 200
+        p1 = r1.json()["attempts"][0]["provider_name"]
+        p2 = r2.json()["attempts"][0]["provider_name"]
+        assert p1 != p2
+
+        # Clean up 3rd key
+        client.delete(f"/api/admin/providers/{openai_p['id']}/keys/{k3['id']}")
+
+
+def test_balance_query_and_smtp_alert_config():
+    with TestClient(app) as client:
+        provs = client.get("/api/admin/providers").json()
+        flaky = next(p for p in provs if p["slug"] == "mock-flaky")
+
+        # Query balance on mock-flaky (simulated $2.50 <= threshold 5.0 -> triggers low_balance_triggered)
+        bal = client.post(f"/api/admin/providers/{flaky['id']}/balance")
+        assert bal.status_code == 200
+        items = bal.json()["results"]
+        assert len(items) >= 1
+        assert items[0]["ok"] is True
+        assert items[0]["balance"] == "$2.50"
+        assert items[0]["low_balance_triggered"] is True
+
+        # Save SMTP alert config (replace-only password with *** mask)
+        smtp_res = client.put(
+            "/api/admin/alerts/config",
+            json={
+                "enabled": True,
+                "smtp_host": "smtp.example.com",
+                "smtp_port": 587,
+                "smtp_username": "alerts@example.com",
+                "smtp_password": "super-secret-smtp-pass",
+                "use_tls": True,
+                "from_email": "alerts@example.com",
+                "to_emails": ["ops@example.com"],
+                "cooldown_minutes": 15,
+                "alert_on_low_balance": True,
+            },
+        )
+        assert smtp_res.status_code == 200
+        cfg = smtp_res.json()
+        assert cfg["has_smtp_password"] is True
+        assert "***" in cfg["smtp_password_masked"]
+        assert "super-secret-smtp-pass" not in json.dumps(cfg)
