@@ -76,6 +76,7 @@ class RouteGroupCreate(BaseModel):
     description: str = ""
     strategy: Literal["priority", "weighted", "round_robin"] = "priority"
     enabled: bool = True
+    semantic_pii_enabled: bool = False
     members: list[RouteGroupMemberIn] = Field(default_factory=list)
 
 
@@ -84,6 +85,7 @@ class RouteGroupUpdate(BaseModel):
     description: str | None = None
     strategy: Literal["priority", "weighted", "round_robin"] | None = None
     enabled: bool | None = None
+    semantic_pii_enabled: bool | None = None
     members: list[RouteGroupMemberIn] | None = None
 
 
@@ -94,6 +96,7 @@ class RouteGroupOut(BaseModel):
     description: str
     strategy: str
     enabled: bool
+    semantic_pii_enabled: bool = False
     members: list[RouteGroupMemberOut]
     created_at: datetime
     updated_at: datetime
@@ -106,6 +109,7 @@ class ApiKeyCreate(BaseModel):
     allowed_groups: list[str] = Field(default_factory=list)
     rate_limit_rpm: int = Field(default=60, ge=1, le=100000)
     enabled: bool = True
+    semantic_pii_enabled: bool = False
 
 
 class ApiKeyUpdate(BaseModel):
@@ -113,6 +117,7 @@ class ApiKeyUpdate(BaseModel):
     allowed_groups: list[str] | None = None
     rate_limit_rpm: int | None = Field(default=None, ge=1, le=100000)
     enabled: bool | None = None
+    semantic_pii_enabled: bool | None = None
 
 
 class ApiKeyOut(BaseModel):
@@ -122,6 +127,7 @@ class ApiKeyOut(BaseModel):
     enabled: bool
     allowed_groups: list[str]
     rate_limit_rpm: int
+    semantic_pii_enabled: bool = False
     total_requests: int
     total_tokens: int
     last_used_at: datetime | None
@@ -140,29 +146,37 @@ class RedactionConfigUpdate(BaseModel):
     enabled: bool | None = None
     fail_closed: bool | None = None
     ttl_seconds: int | None = Field(default=None, ge=60, le=86400)
+    semantic_pii_url: str | None = None
 
 
 class RedactionConfigOut(BaseModel):
     enabled: bool
     fail_closed: bool
     ttl_seconds: int
+    semantic_pii_url: str = ""
     active_mappings: int = 0
+    cache_hits: int = 0
+    cache_misses: int = 0
+    cache_entries: int = 0
+    rules_version: str = ""
 
 
 class RedactionRuleCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
-    category: Literal["secret", "email", "phone", "ip", "custom"] = "custom"
+    category: Literal["secret", "personal", "network", "crypto", "email", "phone", "ip", "custom"] = "custom"
     pattern: str = Field(..., min_length=1)
     placeholder_prefix: str = Field(default="CUSTOM", min_length=1, max_length=40)
+    validator: str = ""
     enabled: bool = True
     description: str = ""
 
 
 class RedactionRuleUpdate(BaseModel):
     name: str | None = None
-    category: Literal["secret", "email", "phone", "ip", "custom"] | None = None
+    category: Literal["secret", "personal", "network", "crypto", "email", "phone", "ip", "custom"] | None = None
     pattern: str | None = None
     placeholder_prefix: str | None = None
+    validator: str | None = None
     enabled: bool | None = None
     description: str | None = None
 
@@ -173,6 +187,7 @@ class RedactionRuleOut(BaseModel):
     category: str
     pattern: str
     placeholder_prefix: str
+    validator: str = ""
     enabled: bool
     is_builtin: bool
     description: str
@@ -183,6 +198,7 @@ class RedactionRuleOut(BaseModel):
 class RedactionTestRequest(BaseModel):
     text: str
     session_id: str = "sandbox-session"
+    use_semantic_pii: bool = False
 
 
 class RedactionMatchOut(BaseModel):
@@ -190,6 +206,7 @@ class RedactionMatchOut(BaseModel):
     category: str
     placeholder: str
     original_preview: str
+    layer: str = "tier1_regex"
 
 
 class RedactionTestResponse(BaseModel):
@@ -197,6 +214,8 @@ class RedactionTestResponse(BaseModel):
     redacted: str
     restored: str
     redaction_count: int
+    cache_hit: bool = False
+    semantic_used: bool = False
     matches: list[RedactionMatchOut]
 
 

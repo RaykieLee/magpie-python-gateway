@@ -32,6 +32,7 @@ export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroup
   const [slug, setSlug] = useState("");
   const [description, setDescription] = useState("");
   const [strategy, setStrategy] = useState<"priority" | "weighted" | "round_robin">("priority");
+  const [semanticPii, setSemanticPii] = useState(false);
   const [members, setMembers] = useState<RouteGroupMember[]>([]);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -50,6 +51,7 @@ export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroup
     setSlug("");
     setDescription("");
     setStrategy("priority");
+    setSemanticPii(false);
     const firstP = providers[0];
     setMembers(
       firstP
@@ -66,6 +68,7 @@ export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroup
     setSlug(g.slug);
     setDescription(g.description);
     setStrategy(g.strategy);
+    setSemanticPii(Boolean(g.semantic_pii_enabled));
     setMembers(
       g.members.map((m, idx) => ({
         provider_id: m.provider_id,
@@ -119,7 +122,13 @@ export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroup
         enabled: m.enabled,
       }));
       if (editing) {
-        await api.updateGroup(editing.id, { name, description, strategy, members: payloadMembers });
+        await api.updateGroup(editing.id, {
+          name,
+          description,
+          strategy,
+          semantic_pii_enabled: semanticPii,
+          members: payloadMembers,
+        });
       } else {
         await api.createGroup({
           name,
@@ -127,6 +136,7 @@ export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroup
           description,
           strategy,
           enabled: true,
+          semantic_pii_enabled: semanticPii,
           members: payloadMembers,
         });
       }
@@ -190,6 +200,7 @@ export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroup
                     {copiedSlug === g.slug ? <Check className="h-3 w-3 text-[var(--status-green)]" /> : <Copy className="h-3 w-3 opacity-60" />}
                   </button>
                   <Badge variant="outline">{strategyLabel(g.strategy)}</Badge>
+                  {g.semantic_pii_enabled && <Badge variant="warning">{t("semanticPiiBadge")}</Badge>}
                 </div>
 
                 {g.description && <p className="text-[12.5px] text-muted-foreground">{g.description}</p>}
@@ -281,6 +292,14 @@ export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroup
               <Label>{t("description")}</Label>
               <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t("optionalNote")} />
             </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-secondary/35 px-3 py-2">
+            <div className="space-y-0.5">
+              <div className="text-[12.5px] font-medium">{t("semanticPiiGroupLabel")}</div>
+              <div className="text-[11.5px] text-muted-foreground">{t("semanticPiiGroupHint")}</div>
+            </div>
+            <Switch checked={semanticPii} onCheckedChange={setSemanticPii} />
           </div>
 
           <div className="space-y-2">

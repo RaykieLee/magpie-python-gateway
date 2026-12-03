@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Plus, Trash2, Shield, ShieldAlert, FlaskConical } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Plus, Trash2, Shield, ShieldAlert, FlaskConical, Database, Cpu, Eraser } from "lucide-react";
 import { api, type RedactionConfig, type RedactionRule, type RedactionTestResult } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
@@ -25,26 +25,58 @@ interface MaskingPageProps {
   onRefresh: () => Promise<void>;
 }
 
+const VALIDATOR_LABELS: Record<string, string> = {
+  chinese_id: "GB11643",
+  luhn: "Luhn",
+  secret_value: "Entropy",
+  not_placeholder_var: "No-Var",
+};
+
 export function MaskingPage({ config, rules, onRefresh }: MaskingPageProps) {
   const { t } = useI18n();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [name, setName] = useState("");
-  const [category, setCategory] = useState<"secret" | "email" | "phone" | "ip" | "custom">("custom");
+  const [category, setCategory] = useState<"secret" | "personal" | "network" | "crypto" | "custom">("custom");
   const [pattern, setPattern] = useState("");
   const [prefix, setPrefix] = useState("CUSTOM");
   const [description, setDescription] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [catFilter, setCatFilter] = useState<string>("all");
+
+  // Tier-2 external URL input
+  const [semanticUrl, setSemanticUrl] = useState(config?.semantic_pii_url || "");
+  const [savingUrl, setSavingUrl] = useState(false);
+
+  useEffect(() => {
+    setSemanticUrl(config?.semantic_pii_url || "");
+  }, [config?.semantic_pii_url]);
 
   // Live sandbox
   const [sampleText, setSampleText] = useState(
-    "Deploy user alice.chen@company.com (phone 13912345678) with token sk-prod-abcdef123456789012 on 192.168.10.42."
+    "客户姓名：张三，邮箱 alice.chen@company.com，手机 13912345678，身份证 11010519491231002X，数据库 postgres://admin:S3cr3tPass@10.0.12.8:5432/prod，密码：hunter2026，住址：北京市朝阳区建国路88号。"
   );
+  const [sandboxSemantic, setSandboxSemantic] = useState(true);
   const [testResult, setTestResult] = useState<RedactionTestResult | null>(null);
   const [testing, setTesting] = useState(false);
 
   async function toggleConfig(patch: Partial<RedactionConfig>) {
     await api.updateMaskingConfig(patch);
+    await onRefresh();
+  }
+
+  async function saveSemanticUrl() {
+    setSavingUrl(true);
+    try {
+      await api.updateMaskingConfig({ semantic_pii_url: semanticUrl });
+      await onRefresh();
+    } finally {
+      setSavingUrl(false);
+    }
+  }
+
+  async function handleClearCache() {
+    await api.clearMaskingCache();
     await onRefresh();
   }
 
@@ -86,13 +118,23 @@ export function MaskingPage({ config, rules, onRefresh }: MaskingPageProps) {
   async function runSandboxTest() {
     setTesting(true);
     try {
-      const res = await api.testMasking(sampleText);
+      const res = await api.testMasking(sampleText, sandboxSemantic);
       setTestResult(res);
       await onRefresh();
     } finally {
       setTesting(false);
     }
   }
+
+  const totalScans = (config?.cache_hits ?? 0) + (config?.cache_misses ?? 0);
+  const hitRate = totalScans > 0 ? `${Math.round(((config?.cache_hits ?? 0) / totalScans) * 100)}%` : "—";
+
+  const filteredRules = rules.filter((r) => {
+    if (catFilter === "all") return true;
+    if (catFilter === "personal") return ["personal", "email", "phone"].includes(r.category);
+    if (catFilter === "network") return ["network", "ip"].includes(r.category);
+    return r.category === catFilter;
+  });
 
   return (
     <div className="space-y-4">
@@ -150,16 +192,80 @@ export function MaskingPage({ config, rules, onRefresh }: MaskingPageProps) {
         </Card>
       )}
 
+      {/* Multi-Turn Scan Cache + Tier-2 Semantic PII Config */}
+      {config && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <Card className="p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Database className="h-4 w-4 text-muted-foreground" />
+                <span className="text-[13px] font-semibold">{t("scanCacheTitle")}</span>
+              </div>
+              <Button variant="outline" size="sm" onClick={handleClearCache}>
+                <Eraser className="h-3.5 w-3.5" />
+                {t("clearCache")}
+              </Button>
+            </div>
+            <p className="text-[12px] text-muted-foreground">{t("scanCacheDesc")}</p>
+            <div className="grid grid-cols-4 gap-2 pt-1">
+              <div className="rounded-lg bg-secondary/50 px-2.5 py-1.5">
+                <div className="text-[10.5px] text-muted-foreground">{t("cacheHits")}</div>
+                <div className="text-[15px] font-semibold tabular-nums text-[var(--status-green)]">
+                  {config.cache_hits}
+                </div>
+              </div>
+              <div className="rounded-lg bg-secondary/50 px-2.5 py-1.5">
+                <div className="text-[10.5px] text-muted-foreground">{t("cacheMisses")}</div>
+                <div className="text-[15px] font-semibold tabular-nums">{config.cache_misses}</div>
+              </div>
+              <div className="rounded-lg bg-secondary/50 px-2.5 py-1.5">
+                <div className="text-[10.5px] text-muted-foreground">{t("cacheHitRate")}</div>
+                <div className="text-[15px] font-semibold tabular-nums">{hitRate}</div>
+              </div>
+              <div className="rounded-lg bg-secondary/50 px-2.5 py-1.5">
+                <div className="text-[10.5px] text-muted-foreground">{t("rulesVersion")}</div>
+                <div className="text-[12px] font-mono font-medium truncate mt-0.5">{config.rules_version || "—"}</div>
+              </div>
+            </div>
+          </Card>
+
+          <Card className="p-4 space-y-2.5">
+            <div className="flex items-center gap-2">
+              <Cpu className="h-4 w-4 text-muted-foreground" />
+              <span className="text-[13px] font-semibold">{t("tier2Title")}</span>
+            </div>
+            <p className="text-[12px] text-muted-foreground">{t("tier2Desc")}</p>
+            <div className="flex items-center gap-2 pt-1">
+              <Input
+                value={semanticUrl}
+                onChange={(e) => setSemanticUrl(e.target.value)}
+                placeholder={t("tier2UrlPlaceholder")}
+                className="font-mono text-[12px]"
+              />
+              <Button variant="outline" size="sm" onClick={saveSemanticUrl} disabled={savingUrl}>
+                {savingUrl ? t("saving") : t("saveUrl")}
+              </Button>
+            </div>
+          </Card>
+        </div>
+      )}
+
       {/* Live Sandbox */}
       <Card className="p-4 space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2">
             <FlaskConical className="h-4 w-4 text-muted-foreground" />
             <span className="text-[13.5px] font-semibold">{t("sandboxTitle")}</span>
           </div>
-          <Button size="sm" onClick={runSandboxTest} disabled={testing}>
-            {testing ? t("testingBtn") : t("testMasking")}
-          </Button>
+          <div className="flex items-center gap-3">
+            <label className="flex items-center gap-2 text-[12px] text-muted-foreground cursor-pointer">
+              <Switch checked={sandboxSemantic} onCheckedChange={setSandboxSemantic} />
+              {t("sandboxSemanticToggle")}
+            </label>
+            <Button size="sm" onClick={runSandboxTest} disabled={testing}>
+              {testing ? t("testingBtn") : t("testMasking")}
+            </Button>
+          </div>
         </div>
 
         <Textarea
@@ -170,35 +276,85 @@ export function MaskingPage({ config, rules, onRefresh }: MaskingPageProps) {
         />
 
         {testResult && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-[12px]">
-                <span className="font-medium text-muted-foreground">{t("sentUpstreamTitle")}</span>
-                <Badge variant="success">{t("replacedCount", { n: testResult.redaction_count })}</Badge>
+          <div className="space-y-2.5 pt-1">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[12px]">
+                  <span className="font-medium text-muted-foreground">{t("sentUpstreamTitle")}</span>
+                  <div className="flex items-center gap-1.5">
+                    <Badge variant={testResult.cache_hit ? "success" : "secondary"}>
+                      {testResult.cache_hit ? t("cacheHitBadge") : t("cacheMissBadge")}
+                    </Badge>
+                    <Badge variant="success">{t("replacedCount", { n: testResult.redaction_count })}</Badge>
+                  </div>
+                </div>
+                <div className="rounded-lg border border-border bg-secondary/45 p-2.5 font-mono text-[12px] break-all">
+                  {testResult.redacted}
+                </div>
               </div>
-              <div className="rounded-lg border border-border bg-secondary/45 p-2.5 font-mono text-[12px] break-all">
-                {testResult.redacted}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[12px]">
+                  <span className="font-medium text-muted-foreground">{t("returnedClientTitle")}</span>
+                  <Badge variant="outline">{t("exactMatch")}</Badge>
+                </div>
+                <div className="rounded-lg border border-border bg-secondary/45 p-2.5 font-mono text-[12px] break-all">
+                  {testResult.restored}
+                </div>
               </div>
             </div>
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-[12px]">
-                <span className="font-medium text-muted-foreground">{t("returnedClientTitle")}</span>
-                <Badge variant="outline">{t("exactMatch")}</Badge>
+
+            {testResult.matches.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {testResult.matches.map((m, idx) => (
+                  <div
+                    key={idx}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-border bg-secondary/40 px-2 py-0.5 text-[11.5px]"
+                  >
+                    <Badge variant={m.layer === "tier2_semantic" ? "warning" : "outline"} className="text-[10px] px-1.5 py-0">
+                      {m.layer === "tier2_semantic" ? t("tier2Badge") : t("tier1Badge")}
+                    </Badge>
+                    <span className="text-muted-foreground">{m.rule_name}</span>
+                    <code className="font-mono text-[11px]">{m.placeholder}</code>
+                  </div>
+                ))}
               </div>
-              <div className="rounded-lg border border-border bg-secondary/45 p-2.5 font-mono text-[12px] break-all">
-                {testResult.restored}
-              </div>
-            </div>
+            )}
           </div>
         )}
       </Card>
 
-      {/* Rules list */}
-      <div className="space-y-2">
-        <h2 className="text-[13px] font-semibold text-muted-foreground px-0.5">
-          {t("detectionRules", { n: rules.length })}
-        </h2>
-        {rules.map((r) => (
+      {/* Rules list with category filters */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between gap-2 flex-wrap px-0.5">
+          <h2 className="text-[13px] font-semibold text-muted-foreground">
+            {t("detectionRules", { n: filteredRules.length })}
+          </h2>
+          <div className="flex items-center gap-1 flex-wrap">
+            {[
+              { id: "all", label: t("catAll") },
+              { id: "secret", label: t("catSecret") },
+              { id: "personal", label: t("catPersonal") },
+              { id: "network", label: t("catNetwork") },
+              { id: "crypto", label: t("catCrypto") },
+              { id: "custom", label: t("catCustom") },
+            ].map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => setCatFilter(c.id)}
+                className={`rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                  catFilter === c.id
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-secondary/70 text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {filteredRules.map((r) => (
           <Card key={r.id} className="p-3.5">
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0 flex-1 space-y-1.5">
@@ -208,6 +364,11 @@ export function MaskingPage({ config, rules, onRefresh }: MaskingPageProps) {
                   <code className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
                     __MP_{r.placeholder_prefix}_&lt;hmac&gt;__
                   </code>
+                  {r.validator && (
+                    <Badge variant="success" className="text-[10.5px]">
+                      {VALIDATOR_LABELS[r.validator] || r.validator}
+                    </Badge>
+                  )}
                   {r.is_builtin && <Badge variant="secondary">{t("builtinBadge")}</Badge>}
                 </div>
                 {r.description && <p className="text-[12px] text-muted-foreground">{r.description}</p>}
@@ -251,9 +412,9 @@ export function MaskingPage({ config, rules, onRefresh }: MaskingPageProps) {
                   <SelectContent>
                     <SelectItem value="custom">{t("catCustom")}</SelectItem>
                     <SelectItem value="secret">{t("catSecret")}</SelectItem>
-                    <SelectItem value="email">{t("catEmail")}</SelectItem>
-                    <SelectItem value="phone">{t("catPhone")}</SelectItem>
-                    <SelectItem value="ip">{t("catIp")}</SelectItem>
+                    <SelectItem value="personal">{t("catPersonal")}</SelectItem>
+                    <SelectItem value="network">{t("catNetwork")}</SelectItem>
+                    <SelectItem value="crypto">{t("catCrypto")}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

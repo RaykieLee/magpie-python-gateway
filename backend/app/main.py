@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
-from sqlalchemy import desc, func
+from sqlalchemy import desc, func, text
 from sqlalchemy.orm import Session, selectinload
 
 from .config import CORS_ORIGINS
@@ -23,7 +23,13 @@ from .models import (
     RouteGroup,
     RouteGroupMember,
 )
-from .redaction import RedactionEngine, RedactionFailedError, redaction_store
+from .redaction import (
+    RedactionEngine,
+    RedactionFailedError,
+    compute_rules_version,
+    redaction_scan_cache,
+    redaction_store,
+)
 from .routing import (
     GatewayHttpError,
     RouteCandidate,
@@ -60,9 +66,25 @@ from .schemas import (
 from .seed import seed_initial_data
 
 
+def _ensure_sqlite_columns() -> None:
+    """Idempotently add newly introduced columns to an existing SQLite DB."""
+    migrations = [
+        ("route_groups", "semantic_pii_enabled", "BOOLEAN NOT NULL DEFAULT 0"),
+        ("api_keys", "semantic_pii_enabled", "BOOLEAN NOT NULL DEFAULT 0"),
+        ("redaction_config", "semantic_pii_url", "VARCHAR(500) NOT NULL DEFAULT ''"),
+        ("redaction_rules", "validator", "VARCHAR(40) NOT NULL DEFAULT ''"),
+    ]
+    with engine.begin() as conn:
+        for table, col, ddl in migrations:
+            existing = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table})")).fetchall()}
+            if col not in existing:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}"))
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    _ensure_sqlite_columns()
     with SessionLocal() as db:
         seed_initial_data(db)
     yield
@@ -70,7 +92,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="Magpie Python Gateway",
-    version="0.1.0",
+    version="0.2.0",
     lifespan=lifespan,
 )
 
@@ -113,6 +135,7 @@ def _group_to_out(g: RouteGroup) -> RouteGroupOut:
         description=g.description,
         strategy=g.strategy,
         enabled=g.enabled,
+        semantic_pii_enabled=bool(g.semantic_pii_enabled),
         members=[
             RouteGroupMemberOut(
                 id=m.id,
@@ -432,6 +455,7 @@ def create_group(body: RouteGroupCreate, db: Session = Depends(get_db)):
         description=body.description,
         strategy=body.strategy,
         enabled=body.enabled,
+        semantic_pii_enabled=body.semantic_pii_enabled,
     )
     for idx, m in enumerate(body.members):
         if not db.query(Provider).filter(Provider.id == m.provider_id).first():
@@ -474,6 +498,8 @@ def update_group(group_id: int, body: RouteGroupUpdate, db: Session = Depends(ge
         g.strategy = body.strategy
     if body.enabled is not None:
         g.enabled = body.enabled
+    if body.semantic_pii_enabled is not None:
+        g.semantic_pii_enabled = body.semantic_pii_enabled
     if body.members is not None:
         g.members.clear()
         db.flush()
@@ -526,6 +552,7 @@ def create_api_key(body: ApiKeyCreate, db: Session = Depends(get_db)):
         enabled=body.enabled,
         allowed_groups=body.allowed_groups,
         rate_limit_rpm=body.rate_limit_rpm,
+        semantic_pii_enabled=body.semantic_pii_enabled,
     )
     db.add(row)
     db.commit()
@@ -537,6 +564,7 @@ def create_api_key(body: ApiKeyCreate, db: Session = Depends(get_db)):
         enabled=row.enabled,
         allowed_groups=row.allowed_groups,
         rate_limit_rpm=row.rate_limit_rpm,
+        semantic_pii_enabled=bool(row.semantic_pii_enabled),
         total_requests=row.total_requests,
         total_tokens=row.total_tokens,
         last_used_at=row.last_used_at,
@@ -558,6 +586,8 @@ def update_api_key(key_id: int, body: ApiKeyUpdate, db: Session = Depends(get_db
         row.rate_limit_rpm = body.rate_limit_rpm
     if body.enabled is not None:
         row.enabled = body.enabled
+    if body.semantic_pii_enabled is not None:
+        row.semantic_pii_enabled = body.semantic_pii_enabled
     db.commit()
     db.refresh(row)
     return row
@@ -575,15 +605,37 @@ def delete_api_key(key_id: int, db: Session = Depends(get_db)):
 
 # --- Privacy Masking / Redaction ---
 
-@app.get("/api/admin/masking/config", response_model=RedactionConfigOut)
-def get_masking_config(db: Session = Depends(get_db)):
-    cfg = db.query(RedactionConfig).filter(RedactionConfig.id == 1).first()
+def _build_masking_config_out(db: Session, cfg: RedactionConfig | None) -> RedactionConfigOut:
+    rules = db.query(RedactionRule).filter(RedactionRule.enabled.is_(True)).all()
+    rule_dicts = [
+        {
+            "name": r.name,
+            "pattern": r.pattern,
+            "placeholder_prefix": r.placeholder_prefix,
+            "validator": r.validator or "",
+            "enabled": r.enabled,
+        }
+        for r in rules
+    ]
+    semantic_url = (cfg.semantic_pii_url or "") if cfg else ""
+    cstats = redaction_scan_cache.stats()
     return RedactionConfigOut(
         enabled=cfg.enabled if cfg else True,
         fail_closed=cfg.fail_closed if cfg else True,
         ttl_seconds=cfg.ttl_seconds if cfg else 3600,
+        semantic_pii_url=semantic_url,
         active_mappings=redaction_store.active_count(),
+        cache_hits=cstats["hits"],
+        cache_misses=cstats["misses"],
+        cache_entries=cstats["entries"],
+        rules_version=compute_rules_version(rule_dicts, semantic_url),
     )
+
+
+@app.get("/api/admin/masking/config", response_model=RedactionConfigOut)
+def get_masking_config(db: Session = Depends(get_db)):
+    cfg = db.query(RedactionConfig).filter(RedactionConfig.id == 1).first()
+    return _build_masking_config_out(db, cfg)
 
 
 @app.put("/api/admin/masking/config", response_model=RedactionConfigOut)
@@ -595,14 +647,17 @@ def update_masking_config(body: RedactionConfigUpdate, db: Session = Depends(get
         cfg.fail_closed = body.fail_closed
     if body.ttl_seconds is not None:
         cfg.ttl_seconds = body.ttl_seconds
+    if body.semantic_pii_url is not None:
+        cfg.semantic_pii_url = body.semantic_pii_url.strip()
     db.commit()
     db.refresh(cfg)
-    return RedactionConfigOut(
-        enabled=cfg.enabled,
-        fail_closed=cfg.fail_closed,
-        ttl_seconds=cfg.ttl_seconds,
-        active_mappings=redaction_store.active_count(),
-    )
+    return _build_masking_config_out(db, cfg)
+
+
+@app.post("/api/admin/masking/cache/clear")
+def clear_masking_cache():
+    redaction_scan_cache.clear()
+    return {"cleared": True}
 
 
 @app.get("/api/admin/masking/rules", response_model=list[RedactionRuleOut])
@@ -621,6 +676,7 @@ def create_masking_rule(body: RedactionRuleCreate, db: Session = Depends(get_db)
         category=body.category,
         pattern=body.pattern,
         placeholder_prefix=body.placeholder_prefix.upper(),
+        validator=body.validator,
         enabled=body.enabled,
         is_builtin=False,
         description=body.description,
@@ -648,6 +704,8 @@ def update_masking_rule(rule_id: int, body: RedactionRuleUpdate, db: Session = D
         rule.category = body.category
     if body.placeholder_prefix is not None:
         rule.placeholder_prefix = body.placeholder_prefix.upper()
+    if body.validator is not None:
+        rule.validator = body.validator
     if body.enabled is not None:
         rule.enabled = body.enabled
     if body.description is not None:
@@ -679,6 +737,7 @@ def test_masking(body: RedactionTestRequest, db: Session = Depends(get_db)):
                     "category": r.category,
                     "pattern": r.pattern,
                     "placeholder_prefix": r.placeholder_prefix,
+                    "validator": r.validator or "",
                     "enabled": r.enabled,
                 }
                 for r in rules
@@ -686,9 +745,12 @@ def test_masking(body: RedactionTestRequest, db: Session = Depends(get_db)):
             hmac_salt=cfg.hmac_salt if cfg else "sandbox-salt",
             ttl_seconds=cfg.ttl_seconds if cfg else 3600,
             fail_closed=cfg.fail_closed if cfg else True,
+            semantic_pii_url=(cfg.semantic_pii_url or "") if cfg else "",
         )
         scope = f"sandbox:{body.session_id}"
-        redacted, matches = engine.redact_text(body.text, scope)
+        redacted, matches, cache_hit = engine.redact_text_with_meta(
+            body.text, scope, use_semantic_pii=body.use_semantic_pii
+        )
         restored = engine.unredact_text(redacted, scope)
     except RedactionFailedError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
@@ -698,12 +760,15 @@ def test_masking(body: RedactionTestRequest, db: Session = Depends(get_db)):
         redacted=redacted,
         restored=restored,
         redaction_count=len(matches),
+        cache_hit=cache_hit,
+        semantic_used=body.use_semantic_pii,
         matches=[
             RedactionMatchOut(
                 rule_name=m.rule_name,
                 category=m.category,
                 placeholder=m.placeholder,
                 original_preview=m.original_preview,
+                layer=m.layer,
             )
             for m in matches
         ],

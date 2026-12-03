@@ -52,6 +52,7 @@ class RouteGroup(Base):
     description: Mapped[str] = mapped_column(String(400), default="", nullable=False)
     strategy: Mapped[str] = mapped_column(String(32), default="priority", nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    semantic_pii_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -88,6 +89,7 @@ class ApiKey(Base):
     # Empty list means all groups/models allowed
     allowed_groups: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     rate_limit_rpm: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
+    semantic_pii_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     total_requests: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     total_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -102,6 +104,7 @@ class RedactionConfig(Base):
     fail_closed: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     ttl_seconds: Mapped[int] = mapped_column(Integer, default=3600, nullable=False)
     hmac_salt: Mapped[str] = mapped_column(String(128), nullable=False)
+    semantic_pii_url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
@@ -113,6 +116,7 @@ class RedactionRule(Base):
     category: Mapped[str] = mapped_column(String(40), default="custom", nullable=False)
     pattern: Mapped[str] = mapped_column(Text, nullable=False)
     placeholder_prefix: Mapped[str] = mapped_column(String(40), default="REDACTED", nullable=False)
+    validator: Mapped[str] = mapped_column(String(40), default="", nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_builtin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     description: Mapped[str] = mapped_column(String(300), default="", nullable=False)

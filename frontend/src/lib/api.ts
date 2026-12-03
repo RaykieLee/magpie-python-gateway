@@ -33,6 +33,7 @@ export interface RouteGroup {
   description: string;
   strategy: "priority" | "weighted" | "round_robin";
   enabled: boolean;
+  semantic_pii_enabled: boolean;
   members: RouteGroupMember[];
   created_at: string;
   updated_at: string;
@@ -45,6 +46,7 @@ export interface ApiKeyItem {
   enabled: boolean;
   allowed_groups: string[];
   rate_limit_rpm: number;
+  semantic_pii_enabled: boolean;
   total_requests: number;
   total_tokens: number;
   last_used_at: string | null;
@@ -59,15 +61,21 @@ export interface RedactionConfig {
   enabled: boolean;
   fail_closed: boolean;
   ttl_seconds: number;
+  semantic_pii_url: string;
   active_mappings: number;
+  cache_hits: number;
+  cache_misses: number;
+  cache_entries: number;
+  rules_version: string;
 }
 
 export interface RedactionRule {
   id: number;
   name: string;
-  category: "secret" | "email" | "phone" | "ip" | "custom";
+  category: "secret" | "personal" | "network" | "crypto" | "email" | "phone" | "ip" | "custom";
   pattern: string;
   placeholder_prefix: string;
+  validator: string;
   enabled: boolean;
   is_builtin: boolean;
   description: string;
@@ -78,6 +86,7 @@ export interface RedactionMatch {
   category: string;
   placeholder: string;
   original_preview: string;
+  layer?: string;
 }
 
 export interface RedactionTestResult {
@@ -85,6 +94,8 @@ export interface RedactionTestResult {
   redacted: string;
   restored: string;
   redaction_count: number;
+  cache_hit: boolean;
+  semantic_used: boolean;
   matches: RedactionMatch[];
 }
 
@@ -144,6 +155,9 @@ export interface PlaygroundResult {
   model_id: string;
   resolved_group: string | null;
   redaction_count: number;
+  redaction_cache_hits?: number;
+  redaction_cache_misses?: number;
+  semantic_pii_used?: boolean;
   redacted_messages: Array<{ role: string; content: string }>;
   redaction_matches: RedactionMatch[];
   attempts: Array<{
@@ -218,6 +232,7 @@ export const api = {
     description: string;
     strategy: string;
     enabled: boolean;
+    semantic_pii_enabled?: boolean;
     members: RouteGroupMember[];
   }) => request<RouteGroup>("/api/admin/groups", { method: "POST", body: JSON.stringify(data) }),
   updateGroup: (id: number, data: Record<string, unknown>) =>
@@ -227,8 +242,12 @@ export const api = {
 
   // API Keys
   listKeys: () => request<ApiKeyItem[]>("/api/admin/keys"),
-  createKey: (data: { name: string; allowed_groups: string[]; rate_limit_rpm: number }) =>
-    request<ApiKeyCreated>("/api/admin/keys", { method: "POST", body: JSON.stringify(data) }),
+  createKey: (data: {
+    name: string;
+    allowed_groups: string[];
+    rate_limit_rpm: number;
+    semantic_pii_enabled?: boolean;
+  }) => request<ApiKeyCreated>("/api/admin/keys", { method: "POST", body: JSON.stringify(data) }),
   updateKey: (id: number, data: Record<string, unknown>) =>
     request<ApiKeyItem>(`/api/admin/keys/${id}`, { method: "PUT", body: JSON.stringify(data) }),
   deleteKey: (id: number) =>
@@ -238,6 +257,7 @@ export const api = {
   getMaskingConfig: () => request<RedactionConfig>("/api/admin/masking/config"),
   updateMaskingConfig: (data: Partial<RedactionConfig>) =>
     request<RedactionConfig>("/api/admin/masking/config", { method: "PUT", body: JSON.stringify(data) }),
+  clearMaskingCache: () => request<{ cleared: boolean }>("/api/admin/masking/cache/clear", { method: "POST" }),
   listMaskingRules: () => request<RedactionRule[]>("/api/admin/masking/rules"),
   createMaskingRule: (data: {
     name: string;
@@ -250,10 +270,10 @@ export const api = {
     request<RedactionRule>(`/api/admin/masking/rules/${id}`, { method: "PUT", body: JSON.stringify(data) }),
   deleteMaskingRule: (id: number) =>
     request<{ deleted: boolean }>(`/api/admin/masking/rules/${id}`, { method: "DELETE" }),
-  testMasking: (text: string, session_id = "sandbox-session") =>
+  testMasking: (text: string, use_semantic_pii = false, session_id = "sandbox-session") =>
     request<RedactionTestResult>("/api/admin/masking/test", {
       method: "POST",
-      body: JSON.stringify({ text, session_id }),
+      body: JSON.stringify({ text, session_id, use_semantic_pii }),
     }),
 
   // Usage

@@ -151,8 +151,8 @@ def resolve_candidates(
     db: Session,
     requested_model: str,
     api_key: ApiKey | None = None,
-) -> tuple[str | None, list[RouteCandidate]]:
-    """Resolve a requested model name into (resolved_group_slug, ordered_candidates)."""
+) -> tuple[str | None, list[RouteCandidate], bool]:
+    """Resolve a requested model name into (resolved_group_slug, ordered_candidates, group_semantic_pii)."""
     allowed_groups = set(api_key.allowed_groups or []) if api_key else set()
 
     # 1. Try matching an enabled RouteGroup by slug
@@ -205,7 +205,7 @@ def resolve_candidates(
         # Deprioritize candidates currently in cooldown, but keep them as last resort
         healthy = [c for c in ordered if not cooldown_tracker.is_in_cooldown(c.provider_id, c.model_id)]
         cooling = [c for c in ordered if cooldown_tracker.is_in_cooldown(c.provider_id, c.model_id)]
-        return group.slug, healthy + cooling
+        return group.slug, healthy + cooling, bool(group.semantic_pii_enabled)
 
     # 2. Direct provider_slug/model_id syntax
     if "/" in requested_model:
@@ -231,7 +231,7 @@ def resolve_candidates(
                 extra_config=p.extra_config or {},
                 model_id=model_id,
             )
-        ]
+        ], False
 
     # 3. Fallback search across enabled providers' model lists
     if allowed_groups:
@@ -258,7 +258,7 @@ def resolve_candidates(
     ]
     if not matches:
         raise GatewayHttpError(404, f"Model or route group '{requested_model}' not found", "model_not_found")
-    return None, matches
+    return None, matches, False
 
 
 def build_redaction_engine(db: Session) -> tuple[bool, RedactionEngine | None]:
@@ -272,6 +272,7 @@ def build_redaction_engine(db: Session) -> tuple[bool, RedactionEngine | None]:
             "category": r.category,
             "pattern": r.pattern,
             "placeholder_prefix": r.placeholder_prefix,
+            "validator": r.validator or "",
             "enabled": r.enabled,
         }
         for r in rules
@@ -281,6 +282,7 @@ def build_redaction_engine(db: Session) -> tuple[bool, RedactionEngine | None]:
         hmac_salt=cfg.hmac_salt,
         ttl_seconds=cfg.ttl_seconds,
         fail_closed=cfg.fail_closed,
+        semantic_pii_url=cfg.semantic_pii_url or "",
     )
     return True, engine
 
@@ -553,26 +555,9 @@ async def execute_non_stream_chat(
     db.add(gw_req)
     db.commit()
 
-    # 1. Privacy masking (fail-closed)
-    redacted_payload = payload
-    redaction_matches = []
-    if masking_enabled and engine is not None:
-        try:
-            res = engine.redact_chat_payload(payload, scope)
-            redacted_payload = res.payload
-            redaction_matches = res.matches
-            gw_req.redaction_count = res.count
-        except RedactionFailedError as exc:
-            gw_req.status = "blocked"
-            gw_req.http_status = 422
-            gw_req.error_message = str(exc)
-            gw_req.latency_ms = int((time.perf_counter() - started) * 1000)
-            db.commit()
-            raise GatewayHttpError(422, f"Privacy masking blocked request (fail-closed): {exc}", "redaction_error") from exc
-
-    # 2. Resolve candidates
+    # 1. Resolve candidates (enforces ACL & determines whether Tier-2 semantic PII is enabled)
     try:
-        resolved_group, candidates = resolve_candidates(db, requested_model, api_key)
+        resolved_group, candidates, group_semantic_pii = resolve_candidates(db, requested_model, api_key)
     except GatewayHttpError as exc:
         gw_req.status = "failed"
         gw_req.http_status = exc.status_code
@@ -583,6 +568,29 @@ async def execute_non_stream_chat(
 
     gw_req.resolved_group = resolved_group
     db.commit()
+
+    # 2. Layered privacy masking in worker thread (content-hash cache + Tier-1 regex + optional Tier-2 semantic PII)
+    use_semantic_pii = group_semantic_pii or bool(api_key and api_key.semantic_pii_enabled)
+    redacted_payload = payload
+    redaction_matches = []
+    redaction_cache_hits = 0
+    redaction_cache_misses = 0
+    if masking_enabled and engine is not None:
+        try:
+            res = await asyncio.to_thread(engine.redact_chat_payload, payload, scope, use_semantic_pii)
+            redacted_payload = res.payload
+            redaction_matches = res.matches
+            redaction_cache_hits = res.cache_hits
+            redaction_cache_misses = res.cache_misses
+            gw_req.redaction_count = res.count
+            db.commit()
+        except RedactionFailedError as exc:
+            gw_req.status = "blocked"
+            gw_req.http_status = 422
+            gw_req.error_message = str(exc)
+            gw_req.latency_ms = int((time.perf_counter() - started) * 1000)
+            db.commit()
+            raise GatewayHttpError(422, f"Privacy masking blocked request (fail-closed): {exc}", "redaction_error") from exc
 
     # 3. Try candidates with bounded fallback
     attempts_trace: list[dict[str, Any]] = []
@@ -652,6 +660,9 @@ async def execute_non_stream_chat(
                 "model_id": cand.model_id,
                 "resolved_group": resolved_group,
                 "redaction_count": gw_req.redaction_count,
+                "redaction_cache_hits": redaction_cache_hits,
+                "redaction_cache_misses": redaction_cache_misses,
+                "semantic_pii_used": use_semantic_pii,
                 "redacted_messages": redacted_payload.get("messages", []),
                 "redaction_matches": [
                     {
@@ -659,6 +670,7 @@ async def execute_non_stream_chat(
                         "category": m.category,
                         "placeholder": m.placeholder,
                         "original_preview": m.original_preview,
+                        "layer": m.layer,
                     }
                     for m in redaction_matches
                 ],
@@ -745,22 +757,8 @@ async def prepare_stream_chat(
     db.add(gw_req)
     db.commit()
 
-    redacted_payload = payload
-    if masking_enabled and engine is not None:
-        try:
-            res = engine.redact_chat_payload(payload, scope)
-            redacted_payload = res.payload
-            gw_req.redaction_count = res.count
-        except RedactionFailedError as exc:
-            gw_req.status = "blocked"
-            gw_req.http_status = 422
-            gw_req.error_message = str(exc)
-            gw_req.latency_ms = int((time.perf_counter() - started) * 1000)
-            db.commit()
-            raise GatewayHttpError(422, f"Privacy masking blocked request (fail-closed): {exc}", "redaction_error") from exc
-
     try:
-        resolved_group, candidates = resolve_candidates(db, requested_model, api_key)
+        resolved_group, candidates, group_semantic_pii = resolve_candidates(db, requested_model, api_key)
     except GatewayHttpError as exc:
         gw_req.status = "failed"
         gw_req.http_status = exc.status_code
@@ -771,6 +769,22 @@ async def prepare_stream_chat(
 
     gw_req.resolved_group = resolved_group
     db.commit()
+
+    use_semantic_pii = group_semantic_pii or bool(api_key and api_key.semantic_pii_enabled)
+    redacted_payload = payload
+    if masking_enabled and engine is not None:
+        try:
+            res = await asyncio.to_thread(engine.redact_chat_payload, payload, scope, use_semantic_pii)
+            redacted_payload = res.payload
+            gw_req.redaction_count = res.count
+            db.commit()
+        except RedactionFailedError as exc:
+            gw_req.status = "blocked"
+            gw_req.http_status = 422
+            gw_req.error_message = str(exc)
+            gw_req.latency_ms = int((time.perf_counter() - started) * 1000)
+            db.commit()
+            raise GatewayHttpError(422, f"Privacy masking blocked request (fail-closed): {exc}", "redaction_error") from exc
 
     # StreamGate: probe candidates until we receive the FIRST chunk
     chosen_cand: RouteCandidate | None = None
