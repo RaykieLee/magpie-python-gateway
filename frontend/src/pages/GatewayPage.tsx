@@ -14,7 +14,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { api, type ApiKeyItem, type PlaygroundResult, type RouteGroup } from "@/lib/api";
-import { formatTimeAgo } from "@/lib/utils";
+import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -40,6 +40,7 @@ interface GatewayPageProps {
 }
 
 export function GatewayPage({ apiKeys, groups, onRefresh }: GatewayPageProps) {
+  const { locale, t, formatRelativeTime } = useI18n();
   const [createOpen, setCreateOpen] = useState(false);
   const [keyName, setKeyName] = useState("");
   const [rateLimitRpm, setRateLimitRpm] = useState(60);
@@ -51,7 +52,7 @@ export function GatewayPage({ apiKeys, groups, onRefresh }: GatewayPageProps) {
   // Playground state
   const [pgModel, setPgModel] = useState(groups[0]?.slug || "failover-demo");
   const [pgMessage, setPgMessage] = useState(
-    "Please send the onboarding report to alice.wang@acme.io and rotate key sk-live-demo9876543210abcdef before Friday."
+    "请把部署报告发给 alice.wang@acme.io，并在周五前轮换密钥 sk-live-demo9876543210abcdef。"
   );
   const [pgSession, setPgSession] = useState("playground-sess-1");
   const [pgLoading, setPgLoading] = useState(false);
@@ -93,7 +94,7 @@ export function GatewayPage({ apiKeys, groups, onRefresh }: GatewayPageProps) {
   }
 
   async function handleDeleteKey(k: ApiKeyItem) {
-    if (!confirm(`Revoke and delete API key "${k.name}"?`)) return;
+    if (!confirm(t("revokeKeyConfirm", { name: k.name }))) return;
     await api.deleteKey(k.id);
     await onRefresh();
   }
@@ -129,10 +130,8 @@ export function GatewayPage({ apiKeys, groups, onRefresh }: GatewayPageProps) {
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="text-[19px] font-semibold tracking-tight">Gateway</h1>
-          <p className="text-[13px] text-muted-foreground mt-0.5">
-            OpenAI-compatible endpoint, scoped gateway API keys, and live route + redaction playground.
-          </p>
+          <h1 className="text-[19px] font-semibold tracking-tight">{t("gatewayTitle")}</h1>
+          <p className="text-[13px] text-muted-foreground mt-0.5">{t("gatewayDesc")}</p>
         </div>
         <Button
           onClick={() => {
@@ -141,15 +140,15 @@ export function GatewayPage({ apiKeys, groups, onRefresh }: GatewayPageProps) {
           }}
         >
           <Plus className="h-3.5 w-3.5" />
-          New API key
+          {t("newApiKey")}
         </Button>
       </div>
 
       <Tabs defaultValue="playground">
         <TabsList>
-          <TabsTrigger value="playground">Live Playground</TabsTrigger>
-          <TabsTrigger value="keys">API Keys ({apiKeys.length})</TabsTrigger>
-          <TabsTrigger value="connect">Client Setup</TabsTrigger>
+          <TabsTrigger value="playground">{t("tabPlayground")}</TabsTrigger>
+          <TabsTrigger value="keys">{t("tabApiKeys", { n: apiKeys.length })}</TabsTrigger>
+          <TabsTrigger value="connect">{t("tabClientSetup")}</TabsTrigger>
         </TabsList>
 
         {/* Live Playground */}
@@ -158,7 +157,7 @@ export function GatewayPage({ apiKeys, groups, onRefresh }: GatewayPageProps) {
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-2.5 flex-wrap">
                 <div className="space-y-1">
-                  <Label className="text-[11.5px] text-muted-foreground">Target model / route group</Label>
+                  <Label className="text-[11.5px] text-muted-foreground">{t("targetModelLabel")}</Label>
                   <Select value={pgModel} onValueChange={setPgModel}>
                     <SelectTrigger className="w-[220px]">
                       <SelectValue />
@@ -173,7 +172,7 @@ export function GatewayPage({ apiKeys, groups, onRefresh }: GatewayPageProps) {
                   </Select>
                 </div>
                 <div className="space-y-1">
-                  <Label className="text-[11.5px] text-muted-foreground">Session ID (HMAC scope)</Label>
+                  <Label className="text-[11.5px] text-muted-foreground">{t("sessionIdLabel")}</Label>
                   <Input
                     value={pgSession}
                     onChange={(e) => setPgSession(e.target.value)}
@@ -190,33 +189,33 @@ export function GatewayPage({ apiKeys, groups, onRefresh }: GatewayPageProps) {
                   onClick={() => {
                     setPgModel("failover-demo");
                     setPgMessage(
-                      "Please email ops@acme.io and check key sk-proj-998877665544332211 on server 10.0.14.22 (phone 13800138000)."
+                      locale === "zh"
+                        ? "请联系 ops@acme.io，检查服务器 10.0.14.22 上的密钥 sk-proj-998877665544332211（联系电话 13800138000）。"
+                        : "Please email ops@acme.io and check key sk-proj-998877665544332211 on server 10.0.14.22 (phone 13800138000)."
                     );
                   }}
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  Load Failover + PII Demo
+                  {t("loadFailoverDemo")}
                 </Button>
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <Label>Prompt</Label>
+              <Label>{t("promptLabel")}</Label>
               <Textarea
                 value={pgMessage}
                 onChange={(e) => setPgMessage(e.target.value)}
                 rows={3}
-                placeholder="Enter a prompt containing emails, phone numbers, or API keys to test masking and routing…"
+                placeholder={t("promptPlaceholder")}
               />
             </div>
 
-            <div className="flex items-center justify-between">
-              <span className="text-[12px] text-muted-foreground">
-                Executes through the real RedactionEngine → GroupResolver → StreamGate → UsageLedger pipeline.
-              </span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12px] text-muted-foreground">{t("pipelineHint")}</span>
               <Button onClick={runPlayground} disabled={pgLoading || !pgMessage.trim()}>
                 <Send className="h-3.5 w-3.5" />
-                {pgLoading ? "Sending…" : "Send request"}
+                {pgLoading ? t("sending") : t("sendRequest")}
               </Button>
             </div>
 
@@ -232,10 +231,14 @@ export function GatewayPage({ apiKeys, groups, onRefresh }: GatewayPageProps) {
               {/* Restored Assistant Response */}
               <Card className="p-4 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-[13px] font-semibold">Client Response (Restored)</span>
+                  <span className="text-[13px] font-semibold">{t("clientResponseTitle")}</span>
                   <div className="flex items-center gap-1.5">
-                    <Badge variant="success">{pgResult.provider_slug}/{pgResult.model_id}</Badge>
-                    <Badge variant="outline" className="tabular-nums">{pgResult.latency_ms}ms</Badge>
+                    <Badge variant="success">
+                      {pgResult.provider_slug}/{pgResult.model_id}
+                    </Badge>
+                    <Badge variant="outline" className="tabular-nums">
+                      {pgResult.latency_ms}ms
+                    </Badge>
                   </div>
                 </div>
                 <div className="rounded-lg border border-border bg-secondary/40 p-3 text-[13px] leading-relaxed whitespace-pre-wrap">
@@ -245,7 +248,10 @@ export function GatewayPage({ apiKeys, groups, onRefresh }: GatewayPageProps) {
                 {/* Route Trace */}
                 <div className="pt-1 space-y-1.5">
                   <span className="text-[12px] font-medium text-muted-foreground">
-                    Route Attempt Trace ({pgResult.attempts.length} attempt{pgResult.attempts.length > 1 ? "s" : ""})
+                    {t("routeAttemptTrace", {
+                      n: pgResult.attempts.length,
+                      s: pgResult.attempts.length > 1 ? "s" : "",
+                    })}
                   </span>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     {pgResult.attempts.map((a, idx) => (
@@ -282,10 +288,13 @@ export function GatewayPage({ apiKeys, groups, onRefresh }: GatewayPageProps) {
                 <div className="flex items-center justify-between">
                   <span className="text-[13px] font-semibold inline-flex items-center gap-1.5">
                     <ShieldCheck className="h-4 w-4 text-[var(--status-green)]" />
-                    Sent to Upstream (Masked)
+                    {t("sentUpstreamTitle")}
                   </span>
                   <Badge variant={pgResult.redaction_count > 0 ? "success" : "secondary"}>
-                    {pgResult.redaction_count} item{pgResult.redaction_count === 1 ? "" : "s"} masked
+                    {t("itemsMasked", {
+                      n: pgResult.redaction_count,
+                      s: pgResult.redaction_count === 1 ? "" : "s",
+                    })}
                   </Badge>
                 </div>
                 <div className="rounded-lg border border-border bg-secondary/40 p-3 font-mono text-[12px] leading-relaxed whitespace-pre-wrap break-all">
@@ -293,7 +302,7 @@ export function GatewayPage({ apiKeys, groups, onRefresh }: GatewayPageProps) {
                 </div>
                 {pgResult.redaction_matches.length > 0 && (
                   <div className="space-y-1 pt-1">
-                    <span className="text-[12px] font-medium text-muted-foreground">Protected Spans</span>
+                    <span className="text-[12px] font-medium text-muted-foreground">{t("protectedSpans")}</span>
                     <div className="space-y-1">
                       {pgResult.redaction_matches.map((m, i) => (
                         <div
@@ -336,7 +345,7 @@ export function GatewayPage({ apiKeys, groups, onRefresh }: GatewayPageProps) {
                       {k.rate_limit_rpm} RPM
                     </Badge>
                     {k.allowed_groups.length === 0 ? (
-                      <Badge variant="secondary">All groups</Badge>
+                      <Badge variant="secondary">{t("allGroups")}</Badge>
                     ) : (
                       k.allowed_groups.map((g) => (
                         <Badge key={g} variant="outline" className="font-mono text-[11px]">
@@ -346,14 +355,14 @@ export function GatewayPage({ apiKeys, groups, onRefresh }: GatewayPageProps) {
                     )}
                   </div>
                   <div className="flex items-center gap-4 text-[12px] text-muted-foreground tabular-nums">
-                    <span>{k.total_requests} requests</span>
-                    <span>{k.total_tokens.toLocaleString()} tokens</span>
-                    <span>Last used: {formatTimeAgo(k.last_used_at)}</span>
+                    <span>{t("requestsCount", { n: k.total_requests })}</span>
+                    <span>{t("tokensCount", { n: k.total_tokens.toLocaleString() })}</span>
+                    <span>{t("lastUsed", { time: formatRelativeTime(k.last_used_at) })}</span>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  <Button variant="ghost" size="icon" onClick={() => handleDeleteKey(k)} title="Revoke key">
+                  <Button variant="ghost" size="icon" onClick={() => handleDeleteKey(k)}>
                     <Trash2 className="h-3.5 w-3.5 text-muted-foreground hover:text-destructive" />
                   </Button>
                   <Switch checked={k.enabled} onCheckedChange={(v) => handleToggleKey(k, v)} />
@@ -369,11 +378,11 @@ export function GatewayPage({ apiKeys, groups, onRefresh }: GatewayPageProps) {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Terminal className="h-4 w-4 text-muted-foreground" />
-                <span className="text-[13.5px] font-semibold">OpenAI-Compatible Gateway Endpoint</span>
+                <span className="text-[13.5px] font-semibold">{t("endpointTitle")}</span>
               </div>
               <Button variant="outline" size="sm" onClick={() => copyText("base", gatewayBaseUrl)}>
                 {copiedId === "base" ? <Check className="h-3.5 w-3.5 text-[var(--status-green)]" /> : <Copy className="h-3.5 w-3.5" />}
-                {copiedId === "base" ? "Copied" : "Copy URL"}
+                {copiedId === "base" ? t("copied") : t("copyUrl")}
               </Button>
             </div>
             <code className="block rounded-lg border border-border bg-secondary/50 px-3 py-2 font-mono text-[12.5px]">
@@ -381,10 +390,10 @@ export function GatewayPage({ apiKeys, groups, onRefresh }: GatewayPageProps) {
             </code>
 
             <div className="flex items-center justify-between pt-1">
-              <span className="text-[12.5px] font-medium text-muted-foreground">Quick test with curl</span>
+              <span className="text-[12.5px] font-medium text-muted-foreground">{t("quickTestCurl")}</span>
               <Button variant="ghost" size="sm" onClick={() => copyText("curl", curlSnippet)}>
                 {copiedId === "curl" ? <Check className="h-3.5 w-3.5 text-[var(--status-green)]" /> : <Copy className="h-3.5 w-3.5" />}
-                Copy
+                {copiedId === "curl" ? t("copied") : t("copy")}
               </Button>
             </div>
             <pre className="overflow-x-auto rounded-lg border border-border bg-secondary/50 p-3 font-mono text-[12px] leading-relaxed">
@@ -398,12 +407,8 @@ export function GatewayPage({ apiKeys, groups, onRefresh }: GatewayPageProps) {
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{createdRawKey ? "API key created" : "Create gateway API key"}</DialogTitle>
-            <DialogDescription>
-              {createdRawKey
-                ? "Copy this key now. For security, only its SHA-256 hash is stored and it cannot be viewed again."
-                : "Issue a scoped API key for your coding agents, CI jobs, or team members."}
-            </DialogDescription>
+            <DialogTitle>{createdRawKey ? t("apiKeyCreatedTitle") : t("createKeyTitle")}</DialogTitle>
+            <DialogDescription>{createdRawKey ? t("apiKeyCreatedDesc") : t("createKeyDesc")}</DialogDescription>
           </DialogHeader>
 
           {createdRawKey ? (
@@ -415,17 +420,17 @@ export function GatewayPage({ apiKeys, groups, onRefresh }: GatewayPageProps) {
                 </Button>
               </div>
               <DialogFooter>
-                <Button onClick={() => setCreateOpen(false)}>Done</Button>
+                <Button onClick={() => setCreateOpen(false)}>{t("done")}</Button>
               </DialogFooter>
             </div>
           ) : (
             <div className="space-y-3">
               <div className="space-y-1.5">
-                <Label>Key name</Label>
+                <Label>{t("keyNameLabel")}</Label>
                 <Input value={keyName} onChange={(e) => setKeyName(e.target.value)} placeholder="Claude Code / Laptop" />
               </div>
               <div className="space-y-1.5">
-                <Label>Rate limit (requests / minute)</Label>
+                <Label>{t("rateLimitLabel")}</Label>
                 <Input
                   type="number"
                   min={1}
@@ -435,7 +440,7 @@ export function GatewayPage({ apiKeys, groups, onRefresh }: GatewayPageProps) {
                 />
               </div>
               <div className="space-y-1.5">
-                <Label>Allowed route groups (leave empty for all)</Label>
+                <Label>{t("allowedGroupsLabel")}</Label>
                 <div className="flex flex-wrap gap-1.5 pt-0.5">
                   {groups.map((g) => {
                     const active = selectedGroups.includes(g.slug);
@@ -458,10 +463,10 @@ export function GatewayPage({ apiKeys, groups, onRefresh }: GatewayPageProps) {
               </div>
               <DialogFooter>
                 <Button variant="outline" onClick={() => setCreateOpen(false)}>
-                  Cancel
+                  {t("cancel")}
                 </Button>
                 <Button onClick={handleCreateKey} disabled={saving || !keyName.trim()}>
-                  {saving ? "Creating…" : "Create key"}
+                  {saving ? t("creatingBtn") : t("createKeyBtn")}
                 </Button>
               </DialogFooter>
             </div>

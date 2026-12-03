@@ -8,6 +8,7 @@ import {
   Sun,
   Moon,
   RefreshCw,
+  Languages,
 } from "lucide-react";
 import {
   api,
@@ -19,6 +20,7 @@ import {
   type RedactionRule,
   type RouteGroup,
 } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { ProvidersPage } from "@/pages/ProvidersPage";
 import { RoutingGroupsPage } from "@/pages/RoutingGroupsPage";
 import { GatewayPage } from "@/pages/GatewayPage";
@@ -38,6 +40,7 @@ interface NavItem {
 }
 
 export default function App() {
+  const { locale, setLocale, t } = useI18n();
   const [view, setView] = useState<ViewId>("providers");
   const [dark, setDark] = useState(() => {
     if (typeof window === "undefined") return false;
@@ -96,14 +99,17 @@ export default function App() {
   }, [refreshAll]);
 
   const navItems: NavItem[] = [
-    { id: "providers", label: "Providers", icon: KeyRound, section: "Models", count: providers.length },
-    { id: "groups", label: "Routing groups", icon: Layers, section: "Models", count: groups.length },
-    { id: "gateway", label: "Gateway", icon: Server, section: "Models", count: apiKeys.length },
-    { id: "usage", label: "Usage", icon: BarChart3, section: "Insights", count: stats?.requests_total },
-    { id: "masking", label: "Masking", icon: Shield, section: "Insights" },
+    { id: "providers", label: t("navProviders"), icon: KeyRound, section: "Models", count: providers.length },
+    { id: "groups", label: t("navGroups"), icon: Layers, section: "Models", count: groups.length },
+    { id: "gateway", label: t("navGateway"), icon: Server, section: "Models", count: apiKeys.length },
+    { id: "usage", label: t("navUsage"), icon: BarChart3, section: "Insights", count: stats?.requests_total },
+    { id: "masking", label: t("navMasking"), icon: Shield, section: "Insights" },
   ];
 
-  const sections: Array<"Models" | "Insights"> = ["Models", "Insights"];
+  const sections: Array<{ key: "Models" | "Insights"; label: string }> = [
+    { key: "Models", label: t("sectionModels") },
+    { key: "Insights", label: t("sectionInsights") },
+  ];
 
   return (
     <div className="min-h-screen flex bg-background text-foreground">
@@ -121,25 +127,25 @@ export default function App() {
               </div>
               <div>
                 <div className="text-[14px] font-semibold tracking-tight leading-none">magpie</div>
-                <div className="text-[11px] text-muted-foreground mt-0.5">Python Gateway</div>
+                <div className="text-[11px] text-muted-foreground mt-0.5">{t("appSubtitle")}</div>
               </div>
             </div>
             <span
               className="h-2 w-2 rounded-full"
               style={{ backgroundColor: backendOnline ? "var(--status-green)" : "var(--status-red)" }}
-              title={backendOnline ? "Gateway online" : "Gateway offline"}
+              title={backendOnline ? t("gatewayOnline") : t("gatewayOffline")}
             />
           </div>
 
           {/* Grouped Navigation matching Magpie's sidebar */}
           <nav className="space-y-4">
             {sections.map((section) => (
-              <div key={section} className="space-y-0.5">
+              <div key={section.key} className="space-y-0.5">
                 <div className="px-2.5 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80">
-                  {section}
+                  {section.label}
                 </div>
                 {navItems
-                  .filter((item) => item.section === section)
+                  .filter((item) => item.section === section.key)
                   .map((item) => {
                     const Icon = item.icon;
                     const active = view === item.id;
@@ -179,13 +185,23 @@ export default function App() {
           </nav>
         </div>
 
-        {/* Bottom utility bar */}
-        <div className="border-t border-border p-3 flex items-center justify-between">
-          <div className="text-[11.5px] text-muted-foreground">
-            {backendOnline ? "LiteLLM · Ready" : "Disconnected"}
+        {/* Bottom utility bar with language + theme switchers */}
+        <div className="border-t border-border p-3 flex items-center justify-between gap-1">
+          <div className="text-[11px] text-muted-foreground truncate">
+            {backendOnline ? t("statusOnline") : t("statusOffline")}
           </div>
-          <div className="flex items-center gap-1">
-            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={refreshAll} title="Refresh state">
+          <div className="flex items-center gap-0.5 shrink-0">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-1.5 text-[11.5px] font-medium gap-1"
+              onClick={() => setLocale(locale === "zh" ? "en" : "zh")}
+              title={t("switchLanguage")}
+            >
+              <Languages className="h-3.5 w-3.5" />
+              {locale === "zh" ? "EN" : "中"}
+            </Button>
+            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={refreshAll} title={t("refreshState")}>
               <RefreshCw className="h-3.5 w-3.5" />
             </Button>
             <Button
@@ -193,7 +209,7 @@ export default function App() {
               size="icon"
               className="h-7 w-7"
               onClick={() => setDark((d) => !d)}
-              title={dark ? "Switch to light mode" : "Switch to dark mode"}
+              title={dark ? t("switchToLight") : t("switchToDark")}
             >
               {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
             </Button>
@@ -206,7 +222,7 @@ export default function App() {
         <div className="max-w-5xl mx-auto px-6 py-6">
           {!backendOnline && !loading && (
             <div className="mb-4 rounded-xl border border-[var(--status-red)]/30 bg-[var(--status-red-soft)] px-4 py-3 text-[13px] text-[var(--status-red)]">
-              Cannot reach backend API at <code className="font-mono">/api/admin/*</code>. Make sure FastAPI is running on port 8000.
+              {t("backendErrorPrefix")} <code className="font-mono">/api/admin/*</code>. {t("backendErrorSuffix")}
             </div>
           )}
 

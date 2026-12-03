@@ -1,7 +1,7 @@
 import { Fragment, useState } from "react";
 import { ChevronDown, ChevronRight, RefreshCw, ShieldCheck, CheckCircle2, XCircle } from "lucide-react";
 import { type GatewayRequestLog, type OverviewStats } from "@/lib/api";
-import { formatTimeAgo } from "@/lib/utils";
+import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -13,6 +13,7 @@ interface UsagePageProps {
 }
 
 export function UsagePage({ stats, requests, onRefresh }: UsagePageProps) {
+  const { t, formatRelativeTime } = useI18n();
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -34,43 +35,41 @@ export function UsagePage({ stats, requests, onRefresh }: UsagePageProps) {
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="text-[19px] font-semibold tracking-tight">Usage</h1>
-          <p className="text-[13px] text-muted-foreground mt-0.5">
-            Request ledger with per-attempt failover traces, token accounting, and redaction counts.
-          </p>
+          <h1 className="text-[19px] font-semibold tracking-tight">{t("usageTitle")}</h1>
+          <p className="text-[13px] text-muted-foreground mt-0.5">{t("usageDesc")}</p>
         </div>
         <Button variant="outline" size="sm" onClick={handleRefresh} disabled={refreshing}>
           <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-          Refresh
+          {t("refresh")}
         </Button>
       </div>
 
       {/* KPI Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
         <Card className="p-3.5">
-          <div className="text-[11.5px] text-muted-foreground">Requests</div>
+          <div className="text-[11.5px] text-muted-foreground">{t("kpiRequests")}</div>
           <div className="text-[20px] font-semibold tracking-tight tabular-nums mt-1">
             {stats?.requests_total ?? 0}
           </div>
         </Card>
         <Card className="p-3.5">
-          <div className="text-[11.5px] text-muted-foreground">Success rate</div>
+          <div className="text-[11.5px] text-muted-foreground">{t("kpiSuccessRate")}</div>
           <div className="text-[20px] font-semibold tracking-tight tabular-nums mt-1">{successRate}</div>
         </Card>
         <Card className="p-3.5">
-          <div className="text-[11.5px] text-muted-foreground">Total tokens</div>
+          <div className="text-[11.5px] text-muted-foreground">{t("kpiTotalTokens")}</div>
           <div className="text-[20px] font-semibold tracking-tight tabular-nums mt-1">
             {(stats?.total_tokens ?? 0).toLocaleString()}
           </div>
         </Card>
         <Card className="p-3.5">
-          <div className="text-[11.5px] text-muted-foreground">Items masked</div>
+          <div className="text-[11.5px] text-muted-foreground">{t("kpiItemsMasked")}</div>
           <div className="text-[20px] font-semibold tracking-tight tabular-nums mt-1">
             {stats?.total_redactions ?? 0}
           </div>
         </Card>
         <Card className="p-3.5">
-          <div className="text-[11.5px] text-muted-foreground">Avg latency</div>
+          <div className="text-[11.5px] text-muted-foreground">{t("kpiAvgLatency")}</div>
           <div className="text-[20px] font-semibold tracking-tight tabular-nums mt-1">
             {stats?.avg_latency_ms ?? 0}ms
           </div>
@@ -84,21 +83,21 @@ export function UsagePage({ stats, requests, onRefresh }: UsagePageProps) {
             <thead>
               <tr className="border-b border-border bg-secondary/40 text-[11.5px] font-medium text-muted-foreground">
                 <th className="py-2.5 pl-3 pr-2 w-8"></th>
-                <th className="py-2.5 px-2">Time</th>
-                <th className="py-2.5 px-2">Requested → Served</th>
-                <th className="py-2.5 px-2">Key</th>
-                <th className="py-2.5 px-2">Status</th>
-                <th className="py-2.5 px-2 text-right">Attempts</th>
-                <th className="py-2.5 px-2 text-right">Masked</th>
-                <th className="py-2.5 px-2 text-right">Tokens</th>
-                <th className="py-2.5 pl-2 pr-4 text-right">Latency</th>
+                <th className="py-2.5 px-2">{t("colTime")}</th>
+                <th className="py-2.5 px-2">{t("colRoute")}</th>
+                <th className="py-2.5 px-2">{t("colKey")}</th>
+                <th className="py-2.5 px-2">{t("colStatus")}</th>
+                <th className="py-2.5 px-2 text-right">{t("colAttempts")}</th>
+                <th className="py-2.5 px-2 text-right">{t("colMasked")}</th>
+                <th className="py-2.5 px-2 text-right">{t("colTokens")}</th>
+                <th className="py-2.5 pl-2 pr-4 text-right">{t("colLatency")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border text-[12.5px]">
               {requests.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-10 text-center text-muted-foreground">
-                    No gateway requests yet. Try sending a request in <strong>Gateway → Live Playground</strong>.
+                    {t("noRequestsEmptyPrefix")} <strong>{t("noRequestsEmptyStrong")}</strong>.
                   </td>
                 </tr>
               ) : (
@@ -114,7 +113,7 @@ export function UsagePage({ stats, requests, onRefresh }: UsagePageProps) {
                           {isOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                         </td>
                         <td className="py-2.5 px-2 text-muted-foreground whitespace-nowrap">
-                          {formatTimeAgo(r.created_at)}
+                          {formatRelativeTime(r.created_at)}
                         </td>
                         <td className="py-2.5 px-2">
                           <div className="flex items-center gap-1.5 flex-wrap">
@@ -169,9 +168,12 @@ export function UsagePage({ stats, requests, onRefresh }: UsagePageProps) {
                           <td colSpan={9} className="px-6 py-3">
                             <div className="space-y-2">
                               <div className="flex items-center justify-between text-[11.5px] text-muted-foreground">
-                                <span className="font-mono">Request ID: {r.id}</span>
+                                <span className="font-mono">
+                                  {t("requestIdLabel")}: {r.id}
+                                </span>
                                 <span className="tabular-nums">
-                                  Prompt: {r.prompt_tokens} · Completion: {r.completion_tokens}
+                                  {t("promptTokensLabel")}: {r.prompt_tokens} · {t("completionTokensLabel")}:{" "}
+                                  {r.completion_tokens}
                                   {r.ttft_ms != null ? ` · TTFT: ${r.ttft_ms}ms` : ""}
                                 </span>
                               </div>

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Plus, Trash2, Shield, ShieldAlert, FlaskConical } from "lucide-react";
 import { api, type RedactionConfig, type RedactionRule, type RedactionTestResult } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -25,6 +26,7 @@ interface MaskingPageProps {
 }
 
 export function MaskingPage({ config, rules, onRefresh }: MaskingPageProps) {
+  const { t } = useI18n();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [name, setName] = useState("");
   const [category, setCategory] = useState<"secret" | "email" | "phone" | "ip" | "custom">("custom");
@@ -36,7 +38,7 @@ export function MaskingPage({ config, rules, onRefresh }: MaskingPageProps) {
 
   // Live sandbox
   const [sampleText, setSampleText] = useState(
-    'Deploy user alice.chen@company.com (phone 13912345678) with token sk-prod-abcdef123456789012 on 192.168.10.42.'
+    "Deploy user alice.chen@company.com (phone 13912345678) with token sk-prod-abcdef123456789012 on 192.168.10.42."
   );
   const [testResult, setTestResult] = useState<RedactionTestResult | null>(null);
   const [testing, setTesting] = useState(false);
@@ -52,7 +54,7 @@ export function MaskingPage({ config, rules, onRefresh }: MaskingPageProps) {
   }
 
   async function handleDeleteRule(rule: RedactionRule) {
-    if (!confirm(`Delete custom rule "${rule.name}"?`)) return;
+    if (!confirm(t("deleteRuleConfirm", { name: rule.name }))) return;
     await api.deleteMaskingRule(rule.id);
     await onRefresh();
   }
@@ -96,14 +98,12 @@ export function MaskingPage({ config, rules, onRefresh }: MaskingPageProps) {
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="text-[19px] font-semibold tracking-tight">Masking</h1>
-          <p className="text-[13px] text-muted-foreground mt-0.5">
-            Reversible privacy redaction with session-scoped HMAC placeholders, encrypted TTL vault, and SSE stream restoration.
-          </p>
+          <h1 className="text-[19px] font-semibold tracking-tight">{t("maskingTitle")}</h1>
+          <p className="text-[13px] text-muted-foreground mt-0.5">{t("maskingDesc")}</p>
         </div>
         <Button onClick={() => setDialogOpen(true)}>
           <Plus className="h-3.5 w-3.5" />
-          Add rule
+          {t("addRule")}
         </Button>
       </div>
 
@@ -115,9 +115,9 @@ export function MaskingPage({ config, rules, onRefresh }: MaskingPageProps) {
               <div className="space-y-0.5">
                 <div className="flex items-center gap-1.5 text-[13.5px] font-semibold">
                   <Shield className="h-4 w-4 text-[var(--status-green)]" />
-                  Privacy Masking
+                  {t("privacyMasking")}
                 </div>
-                <p className="text-[12px] text-muted-foreground">Mask sensitive text before upstream dispatch</p>
+                <p className="text-[12px] text-muted-foreground">{t("privacyMaskingDesc")}</p>
               </div>
               <Switch checked={config.enabled} onCheckedChange={(v) => toggleConfig({ enabled: v })} />
             </div>
@@ -126,9 +126,9 @@ export function MaskingPage({ config, rules, onRefresh }: MaskingPageProps) {
               <div className="space-y-0.5">
                 <div className="flex items-center gap-1.5 text-[13.5px] font-semibold">
                   <ShieldAlert className="h-4 w-4 text-[var(--status-amber)]" />
-                  Fail-Closed Mode
+                  {t("failClosedMode")}
                 </div>
-                <p className="text-[12px] text-muted-foreground">Block upstream call if detector errors</p>
+                <p className="text-[12px] text-muted-foreground">{t("failClosedDesc")}</p>
               </div>
               <Switch checked={config.fail_closed} onCheckedChange={(v) => toggleConfig({ fail_closed: v })} />
             </div>
@@ -136,14 +136,14 @@ export function MaskingPage({ config, rules, onRefresh }: MaskingPageProps) {
             <div className="flex items-center justify-between gap-3">
               <div className="space-y-0.5">
                 <div className="text-[13.5px] font-semibold tabular-nums">
-                  {config.active_mappings} active vault entries
+                  {t("activeVaultEntries", { n: config.active_mappings })}
                 </div>
                 <p className="text-[12px] text-muted-foreground tabular-nums">
-                  Encrypted in memory · TTL {config.ttl_seconds}s
+                  {t("vaultSubtitle", { ttl: config.ttl_seconds })}
                 </p>
               </div>
               <Badge variant={config.enabled ? "success" : "secondary"}>
-                {config.enabled ? "Protecting" : "Paused"}
+                {config.enabled ? t("protecting") : t("paused")}
               </Badge>
             </div>
           </div>
@@ -155,10 +155,10 @@ export function MaskingPage({ config, rules, onRefresh }: MaskingPageProps) {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <FlaskConical className="h-4 w-4 text-muted-foreground" />
-            <span className="text-[13.5px] font-semibold">Redaction Round-Trip Sandbox</span>
+            <span className="text-[13.5px] font-semibold">{t("sandboxTitle")}</span>
           </div>
           <Button size="sm" onClick={runSandboxTest} disabled={testing}>
-            {testing ? "Testing…" : "Test masking"}
+            {testing ? t("testingBtn") : t("testMasking")}
           </Button>
         </div>
 
@@ -173,8 +173,8 @@ export function MaskingPage({ config, rules, onRefresh }: MaskingPageProps) {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[12px]">
-                <span className="font-medium text-muted-foreground">Sent Upstream (Masked)</span>
-                <Badge variant="success">{testResult.redaction_count} replaced</Badge>
+                <span className="font-medium text-muted-foreground">{t("sentUpstreamTitle")}</span>
+                <Badge variant="success">{t("replacedCount", { n: testResult.redaction_count })}</Badge>
               </div>
               <div className="rounded-lg border border-border bg-secondary/45 p-2.5 font-mono text-[12px] break-all">
                 {testResult.redacted}
@@ -182,8 +182,8 @@ export function MaskingPage({ config, rules, onRefresh }: MaskingPageProps) {
             </div>
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[12px]">
-                <span className="font-medium text-muted-foreground">Returned to Client (Restored)</span>
-                <Badge variant="outline">Exact match</Badge>
+                <span className="font-medium text-muted-foreground">{t("returnedClientTitle")}</span>
+                <Badge variant="outline">{t("exactMatch")}</Badge>
               </div>
               <div className="rounded-lg border border-border bg-secondary/45 p-2.5 font-mono text-[12px] break-all">
                 {testResult.restored}
@@ -196,7 +196,7 @@ export function MaskingPage({ config, rules, onRefresh }: MaskingPageProps) {
       {/* Rules list */}
       <div className="space-y-2">
         <h2 className="text-[13px] font-semibold text-muted-foreground px-0.5">
-          Detection Rules ({rules.length})
+          {t("detectionRules", { n: rules.length })}
         </h2>
         {rules.map((r) => (
           <Card key={r.id} className="p-3.5">
@@ -208,7 +208,7 @@ export function MaskingPage({ config, rules, onRefresh }: MaskingPageProps) {
                   <code className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
                     __MP_{r.placeholder_prefix}_&lt;hmac&gt;__
                   </code>
-                  {r.is_builtin && <Badge variant="secondary">Built-in</Badge>}
+                  {r.is_builtin && <Badge variant="secondary">{t("builtinBadge")}</Badge>}
                 </div>
                 {r.description && <p className="text-[12px] text-muted-foreground">{r.description}</p>}
                 <code className="block truncate rounded bg-secondary/50 px-2 py-1 font-mono text-[11.5px] text-foreground/80">
@@ -218,7 +218,7 @@ export function MaskingPage({ config, rules, onRefresh }: MaskingPageProps) {
 
               <div className="flex items-center gap-2 shrink-0">
                 {!r.is_builtin && (
-                  <Button variant="ghost" size="icon" onClick={() => handleDeleteRule(r)} title="Delete rule">
+                  <Button variant="ghost" size="icon" onClick={() => handleDeleteRule(r)}>
                     <Trash2 className="h-3.5 w-3.5 text-muted-foreground hover:text-destructive" />
                   </Button>
                 )}
@@ -233,36 +233,34 @@ export function MaskingPage({ config, rules, onRefresh }: MaskingPageProps) {
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Add custom redaction rule</DialogTitle>
-            <DialogDescription>
-              Define a regex pattern to mask company-specific IDs, project codenames, or internal tokens.
-            </DialogDescription>
+            <DialogTitle>{t("addRuleTitle")}</DialogTitle>
+            <DialogDescription>{t("addRuleDesc")}</DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label>Rule name</Label>
+                <Label>{t("ruleNameLabel")}</Label>
                 <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Internal Order ID" />
               </div>
               <div className="space-y-1.5">
-                <Label>Category</Label>
+                <Label>{t("categoryLabel")}</Label>
                 <Select value={category} onValueChange={(v) => setCategory(v as typeof category)}>
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="custom">Custom</SelectItem>
-                    <SelectItem value="secret">Secret</SelectItem>
-                    <SelectItem value="email">Email</SelectItem>
-                    <SelectItem value="phone">Phone</SelectItem>
-                    <SelectItem value="ip">IP Address</SelectItem>
+                    <SelectItem value="custom">{t("catCustom")}</SelectItem>
+                    <SelectItem value="secret">{t("catSecret")}</SelectItem>
+                    <SelectItem value="email">{t("catEmail")}</SelectItem>
+                    <SelectItem value="phone">{t("catPhone")}</SelectItem>
+                    <SelectItem value="ip">{t("catIp")}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
             </div>
             <div className="grid grid-cols-3 gap-3">
               <div className="col-span-2 space-y-1.5">
-                <Label>Regex pattern</Label>
+                <Label>{t("regexPatternLabel")}</Label>
                 <Input
                   value={pattern}
                   onChange={(e) => setPattern(e.target.value)}
@@ -271,22 +269,22 @@ export function MaskingPage({ config, rules, onRefresh }: MaskingPageProps) {
                 />
               </div>
               <div className="space-y-1.5">
-                <Label>Placeholder prefix</Label>
+                <Label>{t("placeholderPrefixLabel")}</Label>
                 <Input value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder="ORDER_ID" className="font-mono" />
               </div>
             </div>
             <div className="space-y-1.5">
-              <Label>Description</Label>
-              <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Optional description" />
+              <Label>{t("description")}</Label>
+              <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t("optionalDesc")} />
             </div>
             {formError && <p className="text-[12.5px] text-destructive">{formError}</p>}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDialogOpen(false)}>
-              Cancel
+              {t("cancel")}
             </Button>
             <Button onClick={handleCreateRule} disabled={saving || !name || !pattern}>
-              {saving ? "Saving…" : "Add rule"}
+              {saving ? t("saving") : t("addRule")}
             </Button>
           </DialogFooter>
         </DialogContent>

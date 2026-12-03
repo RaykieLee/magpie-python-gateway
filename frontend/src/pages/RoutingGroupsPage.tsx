@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Plus, Trash2, ArrowRight, Pencil, Copy, Check, ArrowUp, ArrowDown } from "lucide-react";
 import { api, type Provider, type RouteGroup, type RouteGroupMember } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -23,13 +24,8 @@ interface RoutingGroupsPageProps {
   onRefresh: () => Promise<void>;
 }
 
-const STRATEGY_LABEL: Record<string, string> = {
-  priority: "Priority failover",
-  weighted: "Weighted",
-  round_robin: "Round robin",
-};
-
 export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroupsPageProps) {
+  const { t } = useI18n();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<RouteGroup | null>(null);
   const [name, setName] = useState("");
@@ -40,6 +36,13 @@ export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroup
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
+
+  const strategyLabel = (s: string) => {
+    if (s === "priority") return t("strategyPriority");
+    if (s === "weighted") return t("strategyWeighted");
+    if (s === "round_robin") return t("strategyRoundRobin");
+    return s;
+  };
 
   function openCreate() {
     setEditing(null);
@@ -142,7 +145,7 @@ export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroup
   }
 
   async function handleDelete(g: RouteGroup) {
-    if (!confirm(`Delete route group "${g.name}"?`)) return;
+    if (!confirm(t("deleteGroupConfirm", { name: g.name }))) return;
     await api.deleteGroup(g.id);
     await onRefresh();
   }
@@ -157,14 +160,12 @@ export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroup
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="text-[19px] font-semibold tracking-tight">Routing groups</h1>
-          <p className="text-[13px] text-muted-foreground mt-0.5">
-            Expose a single virtual model name backed by ordered provider failover, weighted selection, or round-robin.
-          </p>
+          <h1 className="text-[19px] font-semibold tracking-tight">{t("groupsTitle")}</h1>
+          <p className="text-[13px] text-muted-foreground mt-0.5">{t("groupsDesc")}</p>
         </div>
         <Button onClick={openCreate} disabled={providers.length === 0}>
           <Plus className="h-3.5 w-3.5" />
-          New group
+          {t("newGroup")}
         </Button>
       </div>
 
@@ -183,12 +184,12 @@ export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroup
                     type="button"
                     onClick={() => copySlug(g.slug)}
                     className="inline-flex items-center gap-1 rounded bg-secondary px-2 py-0.5 font-mono text-[11.5px] text-foreground/85 hover:bg-secondary/70 transition-colors"
-                    title="Copy model name for OpenAI clients"
+                    title={t("copyModelSlug")}
                   >
                     {g.slug}
                     {copiedSlug === g.slug ? <Check className="h-3 w-3 text-[var(--status-green)]" /> : <Copy className="h-3 w-3 opacity-60" />}
                   </button>
-                  <Badge variant="outline">{STRATEGY_LABEL[g.strategy] || g.strategy}</Badge>
+                  <Badge variant="outline">{strategyLabel(g.strategy)}</Badge>
                 </div>
 
                 {g.description && <p className="text-[12.5px] text-muted-foreground">{g.description}</p>}
@@ -223,10 +224,10 @@ export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroup
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                <Button variant="ghost" size="icon" onClick={() => openEdit(g)} title="Edit group">
+                <Button variant="ghost" size="icon" onClick={() => openEdit(g)}>
                   <Pencil className="h-3.5 w-3.5" />
                 </Button>
-                <Button variant="ghost" size="icon" onClick={() => handleDelete(g)} title="Delete group">
+                <Button variant="ghost" size="icon" onClick={() => handleDelete(g)}>
                   <Trash2 className="h-3.5 w-3.5 text-muted-foreground hover:text-destructive" />
                 </Button>
                 <Switch checked={g.enabled} onCheckedChange={(v) => handleToggle(g, v)} />
@@ -239,19 +240,19 @@ export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroup
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="max-w-2xl">
           <DialogHeader>
-            <DialogTitle>{editing ? `Edit group "${editing.name}"` : "New routing group"}</DialogTitle>
+            <DialogTitle>{editing ? t("editGroup", { name: editing.name }) : t("newGroup")}</DialogTitle>
             <DialogDescription>
-              Clients pass the group slug as the <code className="font-mono">model</code> parameter. Pre-first-token failures automatically fall back down the chain.
+              {t("groupDialogDescPrefix")} <code className="font-mono">model</code> {t("groupDialogDescSuffix")}
             </DialogDescription>
           </DialogHeader>
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label>Group name</Label>
+              <Label>{t("groupName")}</Label>
               <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Coding Default" />
             </div>
             <div className="space-y-1.5">
-              <Label>Slug (client model ID)</Label>
+              <Label>{t("groupSlug")}</Label>
               <Input
                 value={slug}
                 onChange={(e) => setSlug(e.target.value)}
@@ -264,29 +265,29 @@ export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroup
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label>Routing strategy</Label>
+              <Label>{t("routingStrategy")}</Label>
               <Select value={strategy} onValueChange={(v) => setStrategy(v as typeof strategy)}>
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="priority">Priority failover (ordered)</SelectItem>
-                  <SelectItem value="weighted">Weighted random</SelectItem>
-                  <SelectItem value="round_robin">Round robin</SelectItem>
+                  <SelectItem value="priority">{t("strategyPriorityDesc")}</SelectItem>
+                  <SelectItem value="weighted">{t("strategyWeightedDesc")}</SelectItem>
+                  <SelectItem value="round_robin">{t("strategyRoundRobin")}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-1.5">
-              <Label>Description</Label>
-              <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Optional note" />
+              <Label>{t("description")}</Label>
+              <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t("optionalNote")} />
             </div>
           </div>
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <Label>Upstream candidates ({members.length})</Label>
+              <Label>{t("upstreamCandidates", { n: members.length })}</Label>
               <Button type="button" variant="outline" size="sm" onClick={addMemberRow}>
-                <Plus className="h-3.5 w-3.5" /> Add candidate
+                <Plus className="h-3.5 w-3.5" /> {t("addCandidate")}
               </Button>
             </div>
 
@@ -339,7 +340,6 @@ export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroup
                         value={m.weight}
                         onChange={(e) => updateMember(idx, { weight: Number(e.target.value) || 100 })}
                         className="w-20 font-mono tabular-nums"
-                        title="Weight"
                       />
                     )}
 
@@ -384,10 +384,10 @@ export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroup
 
           <DialogFooter>
             <Button variant="outline" onClick={() => setDialogOpen(false)}>
-              Cancel
+              {t("cancel")}
             </Button>
             <Button onClick={handleSave} disabled={saving || !name || !slug || members.length === 0}>
-              {saving ? "Saving…" : editing ? "Save changes" : "Create group"}
+              {saving ? t("saving") : editing ? t("saveChanges") : t("createGroup")}
             </Button>
           </DialogFooter>
         </DialogContent>
