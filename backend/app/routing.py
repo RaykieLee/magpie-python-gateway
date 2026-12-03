@@ -15,6 +15,7 @@ import litellm
 from sqlalchemy.orm import Session
 
 from .alerts import alert_manager
+from .context_analyzer import analyze_prompt_context, extract_cache_tokens, lookup_context_window
 from .crypto import decrypt_secret
 from .models import (
     ApiKey,
@@ -644,6 +645,7 @@ async def execute_non_stream_chat(
     payload: dict[str, Any],
     api_key: ApiKey | None,
     session_id: str,
+    agent_name: str = "",
 ) -> dict[str, Any]:
     """Execute a full non-streaming chat completion with redaction, fallback, and usage ledger."""
     req_id = f"req_{uuid.uuid4().hex[:16]}"
@@ -657,7 +659,10 @@ async def execute_non_stream_chat(
         id=req_id,
         api_key_id=api_key.id if api_key else None,
         api_key_name=api_key.name if api_key else "playground",
+        session_id=session_id or "default",
+        agent_name=(agent_name or (api_key.name if api_key else "playground"))[:80],
         requested_model=requested_model,
+        context_window=lookup_context_window(requested_model),
         stream=False,
         status="pending",
         http_status=200,
@@ -701,6 +706,12 @@ async def execute_non_stream_chat(
             gw_req.latency_ms = int((time.perf_counter() - started) * 1000)
             db.commit()
             raise GatewayHttpError(422, f"Privacy masking blocked request (fail-closed): {exc}", "redaction_error") from exc
+
+    # Analyze prompt context on redacted_payload so raw secrets are never persisted
+    initial_breakdown = analyze_prompt_context(redacted_payload, requested_model)
+    gw_req.prompt_breakdown = initial_breakdown
+    gw_req.context_window = int(initial_breakdown.get("window") or gw_req.context_window)
+    db.commit()
 
     # 3. Try candidates with bounded fallback
     attempts_trace: list[dict[str, Any]] = []
@@ -747,19 +758,34 @@ async def execute_non_stream_chat(
             prompt_t = int(usage.get("prompt_tokens") or 0)
             comp_t = int(usage.get("completion_tokens") or 0)
             total_t = int(usage.get("total_tokens") or (prompt_t + comp_t))
+            cache_read, cache_write = extract_cache_tokens(usage)
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            tps = round(comp_t / (latency_ms / 1000.0), 1) if (comp_t > 0 and latency_ms > 0) else None
+
+            # Calibrate 7-part breakdown against final served model window & actual prompt_tokens
+            final_breakdown = analyze_prompt_context(
+                redacted_payload,
+                cand.model_id,
+                actual_prompt_tokens=prompt_t if prompt_t > 0 else None,
+            )
 
             gw_req.status = "succeeded"
             gw_req.http_status = 200
             gw_req.final_provider_slug = cand.provider_slug
             gw_req.final_model = cand.model_id
-            gw_req.prompt_tokens = prompt_t
+            gw_req.prompt_tokens = prompt_t or int(final_breakdown.get("tokens") or 0)
             gw_req.completion_tokens = comp_t
-            gw_req.total_tokens = total_t
-            gw_req.latency_ms = int((time.perf_counter() - started) * 1000)
+            gw_req.total_tokens = total_t or (gw_req.prompt_tokens + comp_t)
+            gw_req.cache_read_tokens = cache_read
+            gw_req.cache_write_tokens = cache_write
+            gw_req.context_window = int(final_breakdown.get("window") or lookup_context_window(cand.model_id))
+            gw_req.prompt_breakdown = final_breakdown
+            gw_req.latency_ms = latency_ms
+            gw_req.tps = tps
 
             if api_key is not None:
                 api_key.total_requests += 1
-                api_key.total_tokens += total_t
+                api_key.total_tokens += gw_req.total_tokens
                 api_key.last_used_at = datetime.now(timezone.utc)
 
             if cand.key_id is not None:
@@ -875,6 +901,7 @@ async def prepare_stream_chat(
     payload: dict[str, Any],
     api_key: ApiKey | None,
     session_id: str,
+    agent_name: str = "",
 ) -> tuple[dict[str, str], AsyncIterator[str]]:
     """
     Prepare a streaming SSE response with StreamGate (pre-first-token fallback boundary).
@@ -892,7 +919,10 @@ async def prepare_stream_chat(
         id=req_id,
         api_key_id=api_key.id if api_key else None,
         api_key_name=api_key.name if api_key else "playground",
+        session_id=session_id or "default",
+        agent_name=(agent_name or (api_key.name if api_key else "playground"))[:80],
         requested_model=requested_model,
+        context_window=lookup_context_window(requested_model),
         stream=True,
         status="pending",
         http_status=200,
@@ -928,6 +958,11 @@ async def prepare_stream_chat(
             gw_req.latency_ms = int((time.perf_counter() - started) * 1000)
             db.commit()
             raise GatewayHttpError(422, f"Privacy masking blocked request (fail-closed): {exc}", "redaction_error") from exc
+
+    initial_breakdown = analyze_prompt_context(redacted_payload, requested_model)
+    gw_req.prompt_breakdown = initial_breakdown
+    gw_req.context_window = int(initial_breakdown.get("window") or gw_req.context_window)
+    db.commit()
 
     # StreamGate: probe candidates until we receive the FIRST chunk
     chosen_cand: RouteCandidate | None = None
@@ -1034,6 +1069,7 @@ async def prepare_stream_chat(
     # Capture IDs so the async generator uses its own fresh DB session on completion
     api_key_id = api_key.id if api_key else None
     cand_ref = chosen_cand
+    redacted_payload_ref = redacted_payload
 
     async def sse_generator() -> AsyncIterator[str]:
         from .database import SessionLocal
@@ -1042,15 +1078,20 @@ async def prepare_stream_chat(
         prompt_t = 0
         comp_t = 0
         total_t = 0
+        cache_read = 0
+        cache_write = 0
         stream_err: str | None = None
 
         def _process_chunk(chunk: dict[str, Any]) -> str | None:
-            nonlocal prompt_t, comp_t, total_t
+            nonlocal prompt_t, comp_t, total_t, cache_read, cache_write
             usage = chunk.get("usage")
             if isinstance(usage, dict):
                 prompt_t = int(usage.get("prompt_tokens") or prompt_t)
                 comp_t = int(usage.get("completion_tokens") or comp_t)
                 total_t = int(usage.get("total_tokens") or (prompt_t + comp_t))
+                cr, cw = extract_cache_tokens(usage)
+                cache_read = max(cache_read, cr)
+                cache_write = max(cache_write, cw)
 
             choices = chunk.get("choices")
             if unredactor is not None and isinstance(choices, list) and choices:
@@ -1094,16 +1135,30 @@ async def prepare_stream_chat(
         finally:
             total_ms = int((time.perf_counter() - started) * 1000)
             att_ms = int((time.perf_counter() - chosen_att_start) * 1000)
+            gen_ms = max(1, total_ms - ttft_ms)
+            tps = round(comp_t / (gen_ms / 1000.0), 1) if comp_t > 0 else None
+            final_breakdown = analyze_prompt_context(
+                redacted_payload_ref,
+                cand_ref.model_id,
+                actual_prompt_tokens=prompt_t if prompt_t > 0 else None,
+            )
+            eff_prompt = prompt_t or int(final_breakdown.get("tokens") or 0)
+            eff_total = total_t or (eff_prompt + comp_t)
             with SessionLocal() as sdb:
                 req_row = sdb.query(GatewayRequest).filter(GatewayRequest.id == req_id).first()
                 if req_row:
                     req_row.final_provider_slug = cand_ref.provider_slug
                     req_row.final_model = cand_ref.model_id
-                    req_row.prompt_tokens = prompt_t
+                    req_row.prompt_tokens = eff_prompt
                     req_row.completion_tokens = comp_t
-                    req_row.total_tokens = total_t
+                    req_row.total_tokens = eff_total
+                    req_row.cache_read_tokens = cache_read
+                    req_row.cache_write_tokens = cache_write
+                    req_row.context_window = int(final_breakdown.get("window") or lookup_context_window(cand_ref.model_id))
+                    req_row.prompt_breakdown = final_breakdown
                     req_row.latency_ms = total_ms
                     req_row.ttft_ms = ttft_ms
+                    req_row.tps = tps
                     if stream_err:
                         req_row.status = "failed"
                         req_row.http_status = 502
@@ -1130,7 +1185,7 @@ async def prepare_stream_chat(
                     key_row = sdb.query(ApiKey).filter(ApiKey.id == api_key_id).first()
                     if key_row:
                         key_row.total_requests += 1
-                        key_row.total_tokens += total_t
+                        key_row.total_tokens += eff_total
                         key_row.last_used_at = datetime.now(timezone.utc)
                 sdb.commit()
 

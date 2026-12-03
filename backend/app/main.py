@@ -1,19 +1,24 @@
 from __future__ import annotations
 
+import csv
+import io
 import re
 import time
+from collections import defaultdict
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from sqlalchemy import desc, func, text
 from sqlalchemy.orm import Session, selectinload
 
 from .alerts import alert_manager
 from .balance import query_key_balance
 from .config import CORS_ORIGINS
+from .context_analyzer import compute_health, estimate_headroom_turns, lookup_context_window
 from .crypto import encrypt_secret, generate_api_key, hash_api_key, mask_secret
 from .database import Base, SessionLocal, engine, get_db
 from .models import (
@@ -52,6 +57,8 @@ from .schemas import (
     ApiKeyCreatedOut,
     ApiKeyOut,
     ApiKeyUpdate,
+    ContextSessionOut,
+    ContextTurnPointOut,
     GatewayRequestOut,
     OverviewStatsOut,
     PlaygroundChatRequest,
@@ -73,6 +80,11 @@ from .schemas import (
     RouteGroupMemberOut,
     RouteGroupOut,
     RouteGroupUpdate,
+    UsageContextOut,
+    UsageFilterOptionsOut,
+    UsageRequestsPageOut,
+    UsageRequestsSummaryOut,
+    UsageSeriesPointOut,
 )
 from .seed import seed_initial_data
 
@@ -96,6 +108,13 @@ def _ensure_sqlite_columns() -> None:
         ("api_keys", "semantic_pii_enabled", "BOOLEAN NOT NULL DEFAULT 0"),
         ("redaction_config", "semantic_pii_url", "VARCHAR(500) NOT NULL DEFAULT ''"),
         ("redaction_rules", "validator", "VARCHAR(40) NOT NULL DEFAULT ''"),
+        ("gateway_requests", "session_id", "VARCHAR(120) NOT NULL DEFAULT 'default'"),
+        ("gateway_requests", "agent_name", "VARCHAR(80) NOT NULL DEFAULT ''"),
+        ("gateway_requests", "cache_read_tokens", "INTEGER NOT NULL DEFAULT 0"),
+        ("gateway_requests", "cache_write_tokens", "INTEGER NOT NULL DEFAULT 0"),
+        ("gateway_requests", "context_window", "INTEGER NOT NULL DEFAULT 0"),
+        ("gateway_requests", "prompt_breakdown", "JSON"),
+        ("gateway_requests", "tps", "FLOAT"),
     ]
     with engine.begin() as conn:
         for table, col, ddl in migrations:
@@ -300,6 +319,7 @@ def list_v1_models(
 async def chat_completions(
     request: Request,
     x_session_id: str | None = Header(default=None),
+    x_agent_name: str | None = Header(default=None),
     api_key: ApiKey = Depends(_authenticate_gateway_key),
     db: Session = Depends(get_db),
 ):
@@ -318,11 +338,12 @@ async def chat_completions(
         )
 
     session_id = x_session_id or "default"
+    agent_name = (x_agent_name or "").strip()
     is_stream = bool(payload.get("stream", False))
 
     try:
         if is_stream:
-            headers, generator = await prepare_stream_chat(db, payload, api_key, session_id)
+            headers, generator = await prepare_stream_chat(db, payload, api_key, session_id, agent_name)
             return StreamingResponse(
                 generator,
                 media_type="text/event-stream",
@@ -332,7 +353,7 @@ async def chat_completions(
                     "Connection": "keep-alive",
                 },
             )
-        result = await execute_non_stream_chat(db, payload, api_key, session_id)
+        result = await execute_non_stream_chat(db, payload, api_key, session_id, agent_name)
         return JSONResponse(
             status_code=200,
             content=result["response"],
@@ -1026,18 +1047,428 @@ def test_masking(body: RedactionTestRequest, db: Session = Depends(get_db)):
     )
 
 
-# --- Usage Ledger ---
+# --- Usage Ledger (Requests & Context) ---
 
-@app.get("/api/admin/usage/requests", response_model=list[GatewayRequestOut])
-def list_usage_requests(limit: int = 50, db: Session = Depends(get_db)):
-    rows = (
-        db.query(GatewayRequest)
-        .options(selectinload(GatewayRequest.attempts))
-        .order_by(desc(GatewayRequest.created_at))
-        .limit(min(limit, 200))
-        .all()
+def _period_cutoff(period: str) -> datetime | None:
+    now = datetime.now(timezone.utc)
+    p = (period or "7d").lower()
+    if p == "24h":
+        return now - timedelta(hours=24)
+    if p == "7d":
+        return now - timedelta(days=7)
+    if p == "30d":
+        return now - timedelta(days=30)
+    return None
+
+
+def _filter_requests_rows(
+    db: Session,
+    period: str = "7d",
+    status: str = "all",
+    provider: str = "",
+    model: str = "",
+    api_key: str = "",
+    agent: str = "",
+    session_id: str = "",
+    search: str = "",
+) -> tuple[list[GatewayRequest], list[GatewayRequest]]:
+    """Return (period_rows, filtered_rows) ordered newest-first."""
+    cutoff = _period_cutoff(period)
+    q = db.query(GatewayRequest).options(selectinload(GatewayRequest.attempts))
+    if cutoff is not None:
+        q = q.filter(GatewayRequest.created_at >= cutoff)
+    period_rows = q.order_by(desc(GatewayRequest.created_at)).limit(2000).all()
+
+    st = (status or "all").lower()
+    prov = (provider or "").strip().lower()
+    mod = (model or "").strip().lower()
+    key = (api_key or "").strip().lower()
+    ag = (agent or "").strip().lower()
+    sess = (session_id or "").strip().lower()
+    kw = (search or "").strip().lower()
+
+    filtered: list[GatewayRequest] = []
+    for r in period_rows:
+        if st == "succeeded" and r.status != "succeeded":
+            continue
+        if st == "failed" and r.status != "failed":
+            continue
+        if st == "blocked" and r.status != "blocked":
+            continue
+        if st == "retried" and len(r.attempts or []) <= 1:
+            continue
+        if prov and (r.final_provider_slug or "").lower() != prov:
+            continue
+        if mod and mod not in (r.requested_model or "").lower() and mod not in (r.final_model or "").lower():
+            continue
+        if key and (r.api_key_name or "").lower() != key:
+            continue
+        if ag and (r.agent_name or r.api_key_name or "").lower() != ag:
+            continue
+        if sess and (r.session_id or "").lower() != sess:
+            continue
+        if kw:
+            haystack = " ".join(
+                [
+                    r.id or "",
+                    r.requested_model or "",
+                    r.final_model or "",
+                    r.final_provider_slug or "",
+                    r.resolved_group or "",
+                    r.api_key_name or "",
+                    r.agent_name or "",
+                    r.session_id or "",
+                    r.error_message or "",
+                ]
+            ).lower()
+            if kw not in haystack:
+                continue
+        filtered.append(r)
+    return period_rows, filtered
+
+
+@app.get("/api/admin/usage/requests", response_model=UsageRequestsPageOut)
+def list_usage_requests(
+    period: str = "7d",
+    status: str = "all",
+    provider: str = "",
+    model: str = "",
+    api_key: str = "",
+    agent: str = "",
+    session_id: str = "",
+    search: str = "",
+    page: int = 1,
+    page_size: int = 25,
+    db: Session = Depends(get_db),
+):
+    period_rows, filtered = _filter_requests_rows(
+        db,
+        period=period,
+        status=status,
+        provider=provider,
+        model=model,
+        api_key=api_key,
+        agent=agent,
+        session_id=session_id,
+        search=search,
     )
-    return rows
+
+    page = max(1, page)
+    page_size = max(1, min(100, page_size))
+    total = len(filtered)
+    start = (page - 1) * page_size
+    page_items = filtered[start : start + page_size]
+
+    # Summary KPIs over filtered rows
+    succeeded = sum(1 for r in filtered if r.status == "succeeded")
+    failed = sum(1 for r in filtered if r.status == "failed")
+    blocked = sum(1 for r in filtered if r.status == "blocked")
+    retried = sum(1 for r in filtered if len(r.attempts or []) > 1)
+    prompt_tokens = sum(r.prompt_tokens or 0 for r in filtered)
+    completion_tokens = sum(r.completion_tokens or 0 for r in filtered)
+    total_tokens = sum(r.total_tokens or 0 for r in filtered)
+    cache_read = sum(r.cache_read_tokens or 0 for r in filtered)
+    cache_write = sum(r.cache_write_tokens or 0 for r in filtered)
+    cache_denom = prompt_tokens + cache_read + cache_write
+    cache_hit_rate = round(cache_read / cache_denom, 4) if (cache_denom > 0 and (cache_read > 0 or cache_write > 0)) else None
+    total_redactions = sum(r.redaction_count or 0 for r in filtered)
+    avg_latency = int(round(sum(r.latency_ms or 0 for r in filtered) / total)) if total > 0 else 0
+    ttfts = [r.ttft_ms for r in filtered if r.ttft_ms is not None]
+    avg_ttft = int(round(sum(ttfts) / len(ttfts))) if ttfts else None
+    tps_vals = [r.tps for r in filtered if r.tps is not None and r.tps > 0]
+    avg_tps = round(sum(tps_vals) / len(tps_vals), 1) if tps_vals else None
+
+    # Time series buckets (hour for 24h, day for 7d/30d/all)
+    bucket_unit = "hour" if (period or "").lower() == "24h" else "day"
+    buckets: dict[str, dict[str, int]] = defaultdict(
+        lambda: {"requests": 0, "failed": 0, "prompt_tokens": 0, "completion_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0}
+    )
+    for r in filtered:
+        dt = r.created_at
+        if dt is None:
+            continue
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        key_str = dt.strftime("%m-%d %H:00") if bucket_unit == "hour" else dt.strftime("%Y-%m-%d")
+        b = buckets[key_str]
+        b["requests"] += 1
+        if r.status != "succeeded":
+            b["failed"] += 1
+        b["prompt_tokens"] += r.prompt_tokens or 0
+        b["completion_tokens"] += r.completion_tokens or 0
+        b["cache_read_tokens"] += r.cache_read_tokens or 0
+        b["total_tokens"] += r.total_tokens or 0
+
+    series = [
+        UsageSeriesPointOut(bucket=k, **v)
+        for k, v in sorted(buckets.items(), key=lambda kv: kv[0])
+    ]
+
+    # Distinct filter dropdown options from the full period
+    providers_set = sorted({r.final_provider_slug for r in period_rows if r.final_provider_slug})
+    models_set = sorted({r.requested_model for r in period_rows if r.requested_model})
+    keys_set = sorted({r.api_key_name for r in period_rows if r.api_key_name})
+    agents_set = sorted({(r.agent_name or r.api_key_name) for r in period_rows if (r.agent_name or r.api_key_name)})
+
+    return UsageRequestsPageOut(
+        period=period,
+        page=page,
+        page_size=page_size,
+        total=total,
+        items=page_items,
+        summary=UsageRequestsSummaryOut(
+            total_requests=total,
+            succeeded=succeeded,
+            failed=failed,
+            blocked=blocked,
+            retried=retried,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=total_tokens,
+            cache_read_tokens=cache_read,
+            cache_write_tokens=cache_write,
+            cache_hit_rate=cache_hit_rate,
+            total_redactions=total_redactions,
+            avg_latency_ms=avg_latency,
+            avg_ttft_ms=avg_ttft,
+            avg_tps=avg_tps,
+        ),
+        bucket_unit=bucket_unit,
+        series=series,
+        filters=UsageFilterOptionsOut(
+            providers=providers_set,
+            models=models_set,
+            api_keys=keys_set,
+            agents=agents_set,
+        ),
+    )
+
+
+@app.get("/api/admin/usage/requests/export")
+def export_usage_requests_csv(
+    period: str = "7d",
+    status: str = "all",
+    provider: str = "",
+    model: str = "",
+    api_key: str = "",
+    agent: str = "",
+    session_id: str = "",
+    search: str = "",
+    db: Session = Depends(get_db),
+):
+    _, filtered = _filter_requests_rows(
+        db,
+        period=period,
+        status=status,
+        provider=provider,
+        model=model,
+        api_key=api_key,
+        agent=agent,
+        session_id=session_id,
+        search=search,
+    )
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "request_id",
+            "created_at",
+            "status",
+            "http_status",
+            "api_key",
+            "agent",
+            "session_id",
+            "requested_model",
+            "resolved_group",
+            "final_provider",
+            "final_model",
+            "stream",
+            "attempts",
+            "redactions",
+            "prompt_tokens",
+            "completion_tokens",
+            "total_tokens",
+            "cache_read_tokens",
+            "cache_write_tokens",
+            "context_window",
+            "latency_ms",
+            "ttft_ms",
+            "tps",
+            "error_message",
+        ]
+    )
+    for r in filtered:
+        writer.writerow(
+            [
+                r.id,
+                r.created_at.isoformat() if r.created_at else "",
+                r.status,
+                r.http_status,
+                r.api_key_name,
+                r.agent_name or r.api_key_name,
+                r.session_id,
+                r.requested_model,
+                r.resolved_group or "",
+                r.final_provider_slug or "",
+                r.final_model or "",
+                "true" if r.stream else "false",
+                len(r.attempts or []),
+                r.redaction_count,
+                r.prompt_tokens,
+                r.completion_tokens,
+                r.total_tokens,
+                r.cache_read_tokens,
+                r.cache_write_tokens,
+                r.context_window,
+                r.latency_ms,
+                r.ttft_ms if r.ttft_ms is not None else "",
+                r.tps if r.tps is not None else "",
+                r.error_message or "",
+            ]
+        )
+
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    filename = f"magpie-requests-{period}-{stamp}.csv"
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.get("/api/admin/usage/context", response_model=UsageContextOut)
+def get_usage_context(
+    period: str = "7d",
+    search: str = "",
+    db: Session = Depends(get_db),
+):
+    """
+    Magpie Usage -> Context analytics: group requests by session, compute turn-by-turn
+    context growth sparkline, 7-part prompt breakdown, fill ratio, health status,
+    estimated headroom turns, and prompt cache hit rate.
+    """
+    _, rows = _filter_requests_rows(db, period=period, search=search)
+
+    grouped: dict[tuple[str, str], list[GatewayRequest]] = defaultdict(list)
+    for r in rows:
+        sess = r.session_id or "default"
+        agent = r.agent_name or r.api_key_name or "playground"
+        grouped[(sess, agent)].append(r)
+
+    sessions_out: list[ContextSessionOut] = []
+    total_cache_read_all = 0
+    total_cache_denom_all = 0
+
+    for (sess_id, agent_name), sess_rows in grouped.items():
+        # Sort chronologically (oldest -> newest) for sparkline & headroom calculation
+        chrono = sorted(sess_rows, key=lambda x: x.created_at or datetime.min.replace(tzinfo=timezone.utc))
+        points: list[ContextTurnPointOut] = []
+        series_tokens: list[int] = []
+        peak_tokens = 0
+        peak_fill = 0.0
+        sess_cache_read = 0
+        sess_cache_write = 0
+        sess_prompt_total = 0
+
+        for r in chrono:
+            model_used = r.final_model or r.requested_model
+            win = r.context_window or lookup_context_window(model_used)
+            bd = r.prompt_breakdown if isinstance(r.prompt_breakdown, dict) else None
+            p_toks = r.prompt_tokens or (int(bd.get("tokens") or 0) if bd else 0)
+            fill = round(p_toks / max(1, win), 4)
+            health = compute_health(fill)
+
+            series_tokens.append(p_toks)
+            if p_toks > peak_tokens:
+                peak_tokens = p_toks
+            if fill > peak_fill:
+                peak_fill = fill
+            sess_cache_read += r.cache_read_tokens or 0
+            sess_cache_write += r.cache_write_tokens or 0
+            sess_prompt_total += p_toks
+
+            points.append(
+                ContextTurnPointOut(
+                    request_id=r.id,
+                    created_at=r.created_at,
+                    prompt_tokens=p_toks,
+                    completion_tokens=r.completion_tokens or 0,
+                    cache_read_tokens=r.cache_read_tokens or 0,
+                    cache_write_tokens=r.cache_write_tokens or 0,
+                    context_window=win,
+                    fill_ratio=fill,
+                    health=health,
+                    model=model_used,
+                    provider_slug=r.final_provider_slug,
+                    status=r.status,
+                    latency_ms=r.latency_ms or 0,
+                    prompt_breakdown=bd,
+                )
+            )
+
+        latest = chrono[-1]
+        latest_pt = points[-1]
+        free_tokens = max(0, latest_pt.context_window - latest_pt.prompt_tokens)
+        headroom = estimate_headroom_turns(series_tokens, free_tokens)
+
+        sess_cache_denom = sess_prompt_total + sess_cache_read + sess_cache_write
+        sess_cache_rate = (
+            round(sess_cache_read / sess_cache_denom, 4)
+            if (sess_cache_denom > 0 and (sess_cache_read > 0 or sess_cache_write > 0))
+            else None
+        )
+        if sess_cache_read > 0 or sess_cache_write > 0:
+            total_cache_read_all += sess_cache_read
+            total_cache_denom_all += sess_cache_denom
+
+        sessions_out.append(
+            ContextSessionOut(
+                session_id=sess_id,
+                agent_name=agent_name,
+                api_key_name=latest.api_key_name or "playground",
+                latest_request_id=latest.id,
+                latest_model=latest_pt.model,
+                latest_provider_slug=latest.final_provider_slug,
+                request_count=len(chrono),
+                latest_prompt_tokens=latest_pt.prompt_tokens,
+                peak_prompt_tokens=peak_tokens,
+                context_window=latest_pt.context_window,
+                fill_ratio=latest_pt.fill_ratio,
+                peak_fill_ratio=peak_fill,
+                health=latest_pt.health,
+                headroom_turns=headroom,
+                cache_hit_rate=sess_cache_rate,
+                total_cache_read=sess_cache_read,
+                total_prompt_tokens=sess_prompt_total,
+                last_active_at=latest.created_at,
+                latest_breakdown=latest_pt.prompt_breakdown,
+                series=points[-60:],  # Keep up to latest 60 turns per session like Magpie
+            )
+        )
+
+    # Most recently active sessions first
+    sessions_out.sort(key=lambda s: s.last_active_at or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+
+    healthy_n = sum(1 for s in sessions_out if s.health == "healthy")
+    filling_n = sum(1 for s in sessions_out if s.health == "filling")
+    near_full_n = sum(1 for s in sessions_out if s.health == "near_full")
+    avg_fill = round(sum(s.fill_ratio for s in sessions_out) / len(sessions_out), 4) if sessions_out else 0.0
+    overall_cache = (
+        round(total_cache_read_all / total_cache_denom_all, 4)
+        if total_cache_denom_all > 0
+        else None
+    )
+
+    return UsageContextOut(
+        period=period,
+        total_sessions=len(sessions_out),
+        healthy_sessions=healthy_n,
+        filling_sessions=filling_n,
+        near_full_sessions=near_full_n,
+        avg_fill_ratio=avg_fill,
+        overall_cache_hit_rate=overall_cache,
+        sessions=sessions_out[:100],
+    )
 
 
 # --- Interactive Playground ---
@@ -1059,7 +1490,7 @@ async def playground_chat(body: PlaygroundChatRequest, db: Session = Depends(get
         "stream": False,
     }
     try:
-        result = await execute_non_stream_chat(db, payload, api_key, body.session_id)
+        result = await execute_non_stream_chat(db, payload, api_key, body.session_id, body.agent_name)
         return result
     except GatewayHttpError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)

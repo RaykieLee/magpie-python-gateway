@@ -16,7 +16,6 @@ import {
   type AlertConfig,
   type AlertLogItem,
   type ApiKeyItem,
-  type GatewayRequestLog,
   type OverviewStats,
   type Provider,
   type RedactionConfig,
@@ -57,7 +56,6 @@ export default function App() {
   const [apiKeys, setApiKeys] = useState<ApiKeyItem[]>([]);
   const [maskingConfig, setMaskingConfig] = useState<RedactionConfig | null>(null);
   const [maskingRules, setMaskingRules] = useState<RedactionRule[]>([]);
-  const [requests, setRequests] = useState<GatewayRequestLog[]>([]);
   const [alertConfig, setAlertConfig] = useState<AlertConfig | null>(null);
   const [alertLogs, setAlertLogs] = useState<AlertLogItem[]>([]);
   const [backendOnline, setBackendOnline] = useState(true);
@@ -76,14 +74,13 @@ export default function App() {
 
   const refreshAll = useCallback(async () => {
     try {
-      const [ov, provs, grps, keys, mcfg, mrules, reqs, acfg, alogs] = await Promise.all([
+      const [ov, provs, grps, keys, mcfg, mrules, acfg, alogs] = await Promise.all([
         api.getOverview(),
         api.listProviders(),
         api.listGroups(),
         api.listKeys(),
         api.getMaskingConfig(),
         api.listMaskingRules(),
-        api.listRequests(50),
         api.getAlertConfig(),
         api.listAlertLogs(30),
       ]);
@@ -93,7 +90,6 @@ export default function App() {
       setApiKeys(keys);
       setMaskingConfig(mcfg);
       setMaskingRules(mrules);
-      setRequests(reqs);
       setAlertConfig(acfg);
       setAlertLogs(alogs);
       setBackendOnline(true);
@@ -249,7 +245,7 @@ export default function App() {
           {view === "providers" && <ProvidersPage providers={providers} onRefresh={refreshAll} />}
           {view === "groups" && <RoutingGroupsPage groups={groups} providers={providers} onRefresh={refreshAll} />}
           {view === "gateway" && <GatewayPage apiKeys={apiKeys} groups={groups} onRefresh={refreshAll} />}
-          {view === "usage" && <UsagePage stats={stats} requests={requests} onRefresh={refreshAll} />}
+          {view === "usage" && <UsagePage providers={providers} onRefreshGlobal={refreshAll} />}
           {view === "masking" && <MaskingPage config={maskingConfig} rules={maskingRules} onRefresh={refreshAll} />}
           {view === "alerts" && <AlertsPage config={alertConfig} logs={alertLogs} onRefresh={refreshAll} />}
         </div>

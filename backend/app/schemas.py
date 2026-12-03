@@ -307,6 +307,8 @@ class RequestAttemptOut(BaseModel):
 class GatewayRequestOut(BaseModel):
     id: str
     api_key_name: str
+    session_id: str = "default"
+    agent_name: str = ""
     requested_model: str
     resolved_group: str | None
     final_provider_slug: str | None
@@ -318,13 +320,116 @@ class GatewayRequestOut(BaseModel):
     prompt_tokens: int
     completion_tokens: int
     total_tokens: int
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    context_window: int = 0
+    prompt_breakdown: dict | None = None
     latency_ms: int
     ttft_ms: int | None
+    tps: float | None = None
     error_message: str | None
     created_at: datetime
     attempts: list[RequestAttemptOut] = Field(default_factory=list)
 
     model_config = {"from_attributes": True}
+
+
+class UsageSeriesPointOut(BaseModel):
+    bucket: str
+    requests: int
+    failed: int
+    prompt_tokens: int
+    completion_tokens: int
+    cache_read_tokens: int
+    total_tokens: int
+
+
+class UsageRequestsSummaryOut(BaseModel):
+    total_requests: int
+    succeeded: int
+    failed: int
+    blocked: int
+    retried: int
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    cache_read_tokens: int
+    cache_write_tokens: int
+    cache_hit_rate: float | None = None
+    total_redactions: int
+    avg_latency_ms: int
+    avg_ttft_ms: int | None = None
+    avg_tps: float | None = None
+
+
+class UsageFilterOptionsOut(BaseModel):
+    providers: list[str] = Field(default_factory=list)
+    models: list[str] = Field(default_factory=list)
+    api_keys: list[str] = Field(default_factory=list)
+    agents: list[str] = Field(default_factory=list)
+
+
+class UsageRequestsPageOut(BaseModel):
+    period: str
+    page: int
+    page_size: int
+    total: int
+    items: list[GatewayRequestOut] = Field(default_factory=list)
+    summary: UsageRequestsSummaryOut
+    bucket_unit: str = "day"
+    series: list[UsageSeriesPointOut] = Field(default_factory=list)
+    filters: UsageFilterOptionsOut
+
+
+class ContextTurnPointOut(BaseModel):
+    request_id: str
+    created_at: datetime
+    prompt_tokens: int
+    completion_tokens: int
+    cache_read_tokens: int
+    cache_write_tokens: int
+    context_window: int
+    fill_ratio: float
+    health: str
+    model: str
+    provider_slug: str | None = None
+    status: str
+    latency_ms: int
+    prompt_breakdown: dict | None = None
+
+
+class ContextSessionOut(BaseModel):
+    session_id: str
+    agent_name: str
+    api_key_name: str
+    latest_request_id: str
+    latest_model: str
+    latest_provider_slug: str | None = None
+    request_count: int
+    latest_prompt_tokens: int
+    peak_prompt_tokens: int
+    context_window: int
+    fill_ratio: float
+    peak_fill_ratio: float
+    health: str
+    headroom_turns: int | None = None
+    cache_hit_rate: float | None = None
+    total_cache_read: int
+    total_prompt_tokens: int
+    last_active_at: datetime
+    latest_breakdown: dict | None = None
+    series: list[ContextTurnPointOut] = Field(default_factory=list)
+
+
+class UsageContextOut(BaseModel):
+    period: str
+    total_sessions: int
+    healthy_sessions: int
+    filling_sessions: int
+    near_full_sessions: int
+    avg_fill_ratio: float
+    overall_cache_hit_rate: float | None = None
+    sessions: list[ContextSessionOut] = Field(default_factory=list)
 
 
 class OverviewStatsOut(BaseModel):
@@ -349,6 +454,7 @@ class PlaygroundChatRequest(BaseModel):
     message: str
     system_prompt: str = "You are a helpful assistant."
     session_id: str = "playground-session"
+    agent_name: str = "playground"
     stream: bool = False
     api_key: str | None = None
 

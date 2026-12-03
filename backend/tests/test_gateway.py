@@ -340,3 +340,117 @@ def test_balance_query_and_smtp_alert_config():
         assert cfg["has_smtp_password"] is True
         assert "***" in cfg["smtp_password_masked"]
         assert "super-secret-smtp-pass" not in json.dumps(cfg)
+
+
+def test_usage_requests_export_and_context_analytics():
+    """Verify 7-part prompt breakdown, filtered/paginated Usage Requests, CSV export, and Context session analytics."""
+    with TestClient(app) as client:
+        key_resp = client.post(
+            "/api/admin/keys",
+            json={"name": "ctx-tester", "allowed_groups": [], "rate_limit_rpm": 60},
+        )
+        assert key_resp.status_code == 201
+        raw_key = key_resp.json()["raw_key"]
+        headers = {
+            "Authorization": f"Bearer {raw_key}",
+            "X-Session-Id": "sess-ctx-demo-01",
+            "X-Agent-Name": "claude-code",
+        }
+
+        tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "read_file",
+                    "description": "Read a file from the repository",
+                    "parameters": {"type": "object", "properties": {"path": {"type": "string"}}},
+                },
+            }
+        ]
+
+        # Turn 1: system + tools + user
+        r1 = client.post(
+            "/v1/chat/completions",
+            headers=headers,
+            json={
+                "model": "default-chat",
+                "tools": tools,
+                "messages": [
+                    {"role": "system", "content": "You are a senior coding assistant."},
+                    {"role": "user", "content": "Inspect app/main.py and summarize."},
+                ],
+            },
+        )
+        assert r1.status_code == 200
+
+        # Turn 2: grows context with tool result + file block + secret (must be redacted in stored breakdown!)
+        r2 = client.post(
+            "/v1/chat/completions",
+            headers=headers,
+            json={
+                "model": "default-chat",
+                "tools": tools,
+                "messages": [
+                    {"role": "system", "content": "You are a senior coding assistant."},
+                    {"role": "user", "content": "Inspect app/main.py and summarize."},
+                    {"role": "assistant", "content": "Reading file now."},
+                    {"role": "tool", "name": "read_file", "content": "File content: def main(): pass " * 20},
+                    {
+                        "role": "user",
+                        "content": "File Path: backend/app/main.py\nContact alice@corp.io with key sk-proj-1234567890abcdef1234567890abcdef "
+                        + ("more context text " * 30),
+                    },
+                ],
+            },
+        )
+        assert r2.status_code == 200
+
+        # 1. Filtered & paginated Usage -> Requests
+        reqs = client.get(
+            "/api/admin/usage/requests",
+            params={"period": "24h", "session_id": "sess-ctx-demo-01", "page": 1, "page_size": 10},
+        )
+        assert reqs.status_code == 200
+        body = reqs.json()
+        assert body["total"] == 2
+        assert len(body["items"]) == 2
+        assert body["summary"]["succeeded"] == 2
+        assert len(body["series"]) >= 1
+
+        # Verify 7-part breakdown exists and contains NO raw secret
+        latest_req = body["items"][0]
+        assert latest_req["agent_name"] == "claude-code"
+        assert latest_req["session_id"] == "sess-ctx-demo-01"
+        bd = latest_req["prompt_breakdown"]
+        assert bd is not None
+        part_kinds = {p["kind"] for p in bd["parts"]}
+        assert "system" in part_kinds
+        assert "tools" in part_kinds
+        assert "results" in part_kinds
+        assert "sk-proj-1234567890abcdef1234567890abcdef" not in json.dumps(bd)
+        assert "alice@corp.io" not in json.dumps(bd)
+
+        # 2. CSV Export
+        csv_res = client.get(
+            "/api/admin/usage/requests/export",
+            params={"period": "24h", "session_id": "sess-ctx-demo-01"},
+        )
+        assert csv_res.status_code == 200
+        assert "text/csv" in csv_res.headers["content-type"]
+        assert "request_id,created_at,status" in csv_res.text
+        assert "sess-ctx-demo-01" in csv_res.text
+
+        # 3. Usage -> Context session analytics
+        ctx_res = client.get("/api/admin/usage/context", params={"period": "24h", "search": "sess-ctx-demo-01"})
+        assert ctx_res.status_code == 200
+        ctx_data = ctx_res.json()
+        assert ctx_data["total_sessions"] == 1
+        sess = ctx_data["sessions"][0]
+        assert sess["session_id"] == "sess-ctx-demo-01"
+        assert sess["agent_name"] == "claude-code"
+        assert sess["request_count"] == 2
+        assert len(sess["series"]) == 2
+        assert sess["series"][1]["prompt_tokens"] >= sess["series"][0]["prompt_tokens"]
+        assert sess["health"] in ("healthy", "filling", "near_full")
+        assert sess["headroom_turns"] is not None
+

@@ -170,9 +170,34 @@ export interface RequestAttempt {
   created_at: string;
 }
 
+export type PromptPartKind = "system" | "tools" | "skills" | "memory" | "files" | "results" | "chat";
+
+export interface PromptPartItem {
+  name: string;
+  tokens: number;
+  n?: number;
+  role?: string;
+  preview?: string;
+}
+
+export interface PromptPart {
+  kind: PromptPartKind;
+  tokens: number;
+  items: PromptPartItem[];
+}
+
+export interface PromptBreakdown {
+  tokens: number;
+  window: number;
+  turns: number;
+  parts: PromptPart[];
+}
+
 export interface GatewayRequestLog {
   id: string;
   api_key_name: string;
+  session_id: string;
+  agent_name: string;
   requested_model: string;
   resolved_group: string | null;
   final_provider_slug: string | null;
@@ -184,11 +209,114 @@ export interface GatewayRequestLog {
   prompt_tokens: number;
   completion_tokens: number;
   total_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  context_window: number;
+  prompt_breakdown: PromptBreakdown | null;
   latency_ms: number;
   ttft_ms: number | null;
+  tps: number | null;
   error_message: string | null;
   created_at: string;
   attempts: RequestAttempt[];
+}
+
+export interface UsageSeriesPoint {
+  bucket: string;
+  requests: number;
+  failed: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  cache_read_tokens: number;
+  total_tokens: number;
+}
+
+export interface UsageRequestsSummary {
+  total_requests: number;
+  succeeded: number;
+  failed: number;
+  blocked: number;
+  retried: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  cache_hit_rate: number | null;
+  total_redactions: number;
+  avg_latency_ms: number;
+  avg_ttft_ms: number | null;
+  avg_tps: number | null;
+}
+
+export interface UsageFilterOptions {
+  providers: string[];
+  models: string[];
+  api_keys: string[];
+  agents: string[];
+}
+
+export interface UsageRequestsPage {
+  period: string;
+  page: number;
+  page_size: number;
+  total: number;
+  items: GatewayRequestLog[];
+  summary: UsageRequestsSummary;
+  bucket_unit: "hour" | "day";
+  series: UsageSeriesPoint[];
+  filters: UsageFilterOptions;
+}
+
+export interface ContextTurnPoint {
+  request_id: string;
+  created_at: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  context_window: number;
+  fill_ratio: number;
+  health: "healthy" | "filling" | "near_full";
+  model: string;
+  provider_slug: string | null;
+  status: string;
+  latency_ms: number;
+  prompt_breakdown: PromptBreakdown | null;
+}
+
+export interface ContextSession {
+  session_id: string;
+  agent_name: string;
+  api_key_name: string;
+  latest_request_id: string;
+  latest_model: string;
+  latest_provider_slug: string | null;
+  request_count: number;
+  latest_prompt_tokens: number;
+  peak_prompt_tokens: number;
+  context_window: number;
+  fill_ratio: number;
+  peak_fill_ratio: number;
+  health: "healthy" | "filling" | "near_full";
+  headroom_turns: number | null;
+  cache_hit_rate: number | null;
+  total_cache_read: number;
+  total_prompt_tokens: number;
+  last_active_at: string;
+  latest_breakdown: PromptBreakdown | null;
+  series: ContextTurnPoint[];
+}
+
+export interface UsageContextData {
+  period: string;
+  total_sessions: number;
+  healthy_sessions: number;
+  filling_sessions: number;
+  near_full_sessions: number;
+  avg_fill_ratio: number;
+  overall_cache_hit_rate: number | null;
+  sessions: ContextSession[];
 }
 
 export interface OverviewStats {
@@ -370,8 +498,58 @@ export const api = {
       body: JSON.stringify({ text, session_id, use_semantic_pii }),
     }),
 
-  // Usage
-  listRequests: (limit = 50) => request<GatewayRequestLog[]>(`/api/admin/usage/requests?limit=${limit}`),
+  // Usage (Requests & Context)
+  queryRequests: (params?: {
+    period?: string;
+    status?: string;
+    provider?: string;
+    model?: string;
+    api_key?: string;
+    agent?: string;
+    session_id?: string;
+    search?: string;
+    page?: number;
+    page_size?: number;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params) {
+      for (const [k, v] of Object.entries(params)) {
+        if (v !== undefined && v !== null && String(v) !== "") {
+          sp.set(k, String(v));
+        }
+      }
+    }
+    const qs = sp.toString();
+    return request<UsageRequestsPage>(`/api/admin/usage/requests${qs ? `?${qs}` : ""}`);
+  },
+  getRequestsExportUrl: (params?: {
+    period?: string;
+    status?: string;
+    provider?: string;
+    model?: string;
+    api_key?: string;
+    agent?: string;
+    session_id?: string;
+    search?: string;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params) {
+      for (const [k, v] of Object.entries(params)) {
+        if (v !== undefined && v !== null && String(v) !== "") {
+          sp.set(k, String(v));
+        }
+      }
+    }
+    const qs = sp.toString();
+    return `/api/admin/usage/requests/export${qs ? `?${qs}` : ""}`;
+  },
+  getUsageContext: (params?: { period?: string; search?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.period) sp.set("period", params.period);
+    if (params?.search) sp.set("search", params.search);
+    const qs = sp.toString();
+    return request<UsageContextData>(`/api/admin/usage/context${qs ? `?${qs}` : ""}`);
+  },
 
   // Playground
   playgroundChat: (data: {
@@ -379,6 +557,7 @@ export const api = {
     message: string;
     system_prompt?: string;
     session_id?: string;
+    agent_name?: string;
     api_key?: string;
   }) => request<PlaygroundResult>("/api/admin/playground/chat", { method: "POST", body: JSON.stringify(data) }),
 };
