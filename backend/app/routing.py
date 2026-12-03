@@ -60,6 +60,7 @@ class RouteCandidate:
     extra_config: dict[str, Any]
     model_id: str
     weight: int = 100
+    vendor: str = ""
 
 
 class RateLimiter:
@@ -185,6 +186,7 @@ def resolve_candidates(
                     extra_config=p.extra_config or {},
                     model_id=member.model_id,
                     weight=member.weight,
+                    vendor=p.vendor or "",
                 )
             )
         if not raw_candidates:
@@ -230,6 +232,7 @@ def resolve_candidates(
                 timeout_seconds=p.timeout_seconds,
                 extra_config=p.extra_config or {},
                 model_id=model_id,
+                vendor=p.vendor or "",
             )
         ], False
 
@@ -252,6 +255,7 @@ def resolve_candidates(
             timeout_seconds=p.timeout_seconds,
             extra_config=p.extra_config or {},
             model_id=requested_model,
+            vendor=p.vendor or "",
         )
         for p in providers
         if requested_model in (p.models or [])
@@ -451,10 +455,36 @@ async def _call_mock_stream(
     }
 
 
+_LITELLM_VENDOR_PREFIXES = {
+    "anthropic": "anthropic",
+    "gemini": "gemini",
+    "deepseek": "deepseek",
+    "groq": "groq",
+    "mistral": "mistral",
+    "xai": "xai",
+    "cohere": "cohere_chat",
+    "perplexity": "perplexity",
+    "azure": "azure",
+    "bedrock": "bedrock",
+    "vertex": "vertex_ai",
+    "openrouter": "openrouter",
+    "together": "together_ai",
+    "fireworks": "fireworks_ai",
+    "ollama": "ollama",
+}
+
+
 def _litellm_model_name(candidate: RouteCandidate) -> str:
     if candidate.protocol == "anthropic":
         return candidate.model_id if candidate.model_id.startswith("anthropic/") else f"anthropic/{candidate.model_id}"
-    # For openai_compatible, prefix with openai/ so LiteLLM routes to api_base cleanly
+    if candidate.protocol == "gemini":
+        return candidate.model_id if candidate.model_id.startswith("gemini/") else f"gemini/{candidate.model_id}"
+    if candidate.protocol == "litellm_native":
+        prefix = _LITELLM_VENDOR_PREFIXES.get(candidate.vendor.lower())
+        if prefix and not candidate.model_id.startswith(f"{prefix}/"):
+            return f"{prefix}/{candidate.model_id}"
+        return candidate.model_id
+    # For openai_compatible endpoints, prefix with openai/ so LiteLLM routes cleanly via api_base
     if "/" in candidate.model_id and not candidate.base_url:
         return candidate.model_id
     return f"openai/{candidate.model_id}"

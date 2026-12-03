@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Plus, Trash2, ArrowRight, Pencil, Copy, Check, ArrowUp, ArrowDown } from "lucide-react";
 import { api, type Provider, type RouteGroup, type RouteGroupMember } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import { VendorIcon } from "@/components/VendorIcon";
+import { RelaySquadStage } from "@/components/RelaySquadStage";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -207,30 +209,34 @@ export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroup
 
                 {/* Visual ordered candidate chain */}
                 <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-                  {g.members.map((m, idx) => (
-                    <div key={`${m.provider_id}-${m.model_id}-${idx}`} className="inline-flex items-center gap-1.5">
-                      <div
-                        className={`inline-flex items-center gap-1.5 rounded-lg border border-border bg-secondary/50 px-2.5 py-1 text-[12px] ${
-                          !m.enabled ? "opacity-50 line-through" : ""
-                        }`}
-                      >
-                        <span className="text-[10.5px] font-semibold text-muted-foreground tabular-nums">
-                          #{idx + 1}
-                        </span>
-                        <span className="font-medium">{m.provider_slug || m.provider_name}</span>
-                        <span className="text-muted-foreground">/</span>
-                        <span className="font-mono text-[11.5px]">{m.model_id}</span>
-                        {g.strategy === "weighted" && (
-                          <span className="ml-1 rounded bg-card px-1 text-[10.5px] text-muted-foreground tabular-nums">
-                            w:{m.weight}
+                  {g.members.map((m, idx) => {
+                    const prov = providers.find((p) => p.id === m.provider_id);
+                    return (
+                      <div key={`${m.provider_id}-${m.model_id}-${idx}`} className="inline-flex items-center gap-1.5">
+                        <div
+                          className={`inline-flex items-center gap-1.5 rounded-lg border border-border bg-secondary/50 px-2.5 py-1 text-[12px] ${
+                            !m.enabled ? "opacity-50 line-through" : ""
+                          }`}
+                        >
+                          <span className="text-[10.5px] font-semibold text-muted-foreground tabular-nums">
+                            #{idx + 1}
                           </span>
+                          <VendorIcon vendor={prov?.vendor} slug={prov?.slug || m.provider_slug} modelId={m.model_id} size={14} />
+                          <span className="font-medium">{m.provider_slug || m.provider_name}</span>
+                          <span className="text-muted-foreground">/</span>
+                          <span className="font-mono text-[11.5px]">{m.model_id}</span>
+                          {g.strategy === "weighted" && (
+                            <span className="ml-1 rounded bg-card px-1 text-[10.5px] text-muted-foreground tabular-nums">
+                              w:{m.weight}
+                            </span>
+                          )}
+                        </div>
+                        {idx < g.members.length - 1 && (
+                          <ArrowRight className="h-3.5 w-3.5 text-muted-foreground/70 shrink-0" />
                         )}
                       </div>
-                      {idx < g.members.length - 1 && (
-                        <ArrowRight className="h-3.5 w-3.5 text-muted-foreground/70 shrink-0" />
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 
@@ -249,13 +255,16 @@ export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroup
       </div>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{editing ? t("editGroup", { name: editing.name }) : t("newGroup")}</DialogTitle>
             <DialogDescription>
               {t("groupDialogDescPrefix")} <code className="font-mono">model</code> {t("groupDialogDescSuffix")}
             </DialogDescription>
           </DialogHeader>
+
+          {/* Q-Version Chibi Relay Squad Stage */}
+          <RelaySquadStage strategy={strategy} members={members} providers={providers} />
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">

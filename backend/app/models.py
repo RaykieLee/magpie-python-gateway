@@ -26,6 +26,7 @@ class Provider(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     slug: Mapped[str] = mapped_column(String(80), unique=True, index=True, nullable=False)
+    vendor: Mapped[str] = mapped_column(String(40), default="", nullable=False)
     protocol: Mapped[str] = mapped_column(String(40), default="openai_compatible", nullable=False)
     base_url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     api_key_encrypted: Mapped[str] = mapped_column(Text, default="", nullable=False)

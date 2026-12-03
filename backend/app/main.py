@@ -69,6 +69,7 @@ from .seed import seed_initial_data
 def _ensure_sqlite_columns() -> None:
     """Idempotently add newly introduced columns to an existing SQLite DB."""
     migrations = [
+        ("providers", "vendor", "VARCHAR(40) NOT NULL DEFAULT ''"),
         ("route_groups", "semantic_pii_enabled", "BOOLEAN NOT NULL DEFAULT 0"),
         ("api_keys", "semantic_pii_enabled", "BOOLEAN NOT NULL DEFAULT 0"),
         ("redaction_config", "semantic_pii_url", "VARCHAR(500) NOT NULL DEFAULT ''"),
@@ -113,6 +114,7 @@ def _provider_to_out(p: Provider) -> ProviderOut:
         id=p.id,
         name=p.name,
         slug=p.slug,
+        vendor=p.vendor or "",
         protocol=p.protocol,
         base_url=p.base_url,
         api_key_masked=p.api_key_masked,
@@ -345,6 +347,7 @@ def create_provider(body: ProviderCreate, db: Session = Depends(get_db)):
     p = Provider(
         name=body.name,
         slug=body.slug,
+        vendor=body.vendor.strip().lower(),
         protocol=body.protocol,
         base_url=body.base_url.strip(),
         api_key_encrypted=encrypt_secret(body.api_key.strip()) if body.api_key.strip() else "",
@@ -367,6 +370,8 @@ def update_provider(provider_id: int, body: ProviderUpdate, db: Session = Depend
         raise HTTPException(status_code=404, detail="Provider not found")
     if body.name is not None:
         p.name = body.name
+    if body.vendor is not None:
+        p.vendor = body.vendor.strip().lower()
     if body.protocol is not None:
         p.protocol = body.protocol
     if body.base_url is not None:
@@ -414,6 +419,7 @@ async def test_provider(provider_id: int, db: Session = Depends(get_db)):
         timeout_seconds=min(15.0, p.timeout_seconds),
         extra_config=p.extra_config or {},
         model_id=model_id,
+        vendor=p.vendor or "",
     )
     started = time.perf_counter()
     try:

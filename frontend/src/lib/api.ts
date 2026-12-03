@@ -2,7 +2,8 @@ export interface Provider {
   id: number;
   name: string;
   slug: string;
-  protocol: "openai_compatible" | "anthropic" | "mock";
+  vendor: string;
+  protocol: "openai_compatible" | "anthropic" | "gemini" | "litellm_native" | "mock";
   base_url: string;
   api_key_masked: string;
   has_api_key: boolean;
@@ -206,6 +207,7 @@ export const api = {
   createProvider: (data: {
     name: string;
     slug: string;
+    vendor?: string;
     protocol: string;
     base_url: string;
     api_key: string;

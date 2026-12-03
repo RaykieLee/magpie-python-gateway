@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Plus, Trash2, Zap, KeyRound, Globe, AlertTriangle, CheckCircle2, XCircle, Pencil } from "lucide-react";
 import { api, type Provider } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import { VENDOR_CATALOG, type VendorCategory, type VendorPreset } from "@/lib/vendors";
+import { VendorIcon } from "@/components/VendorIcon";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -23,64 +25,15 @@ interface ProvidersPageProps {
   onRefresh: () => Promise<void>;
 }
 
-const PRESETS = [
-  {
-    label: "OpenAI",
-    name: "OpenAI",
-    slug: "openai",
-    protocol: "openai_compatible" as const,
-    base_url: "https://api.openai.com/v1",
-    models: "gpt-4o, gpt-4o-mini, o3-mini",
-  },
-  {
-    label: "DeepSeek",
-    name: "DeepSeek",
-    slug: "deepseek",
-    protocol: "openai_compatible" as const,
-    base_url: "https://api.deepseek.com/v1",
-    models: "deepseek-chat, deepseek-reasoner",
-  },
-  {
-    label: "Anthropic",
-    name: "Anthropic",
-    slug: "anthropic",
-    protocol: "anthropic" as const,
-    base_url: "https://api.anthropic.com",
-    models: "claude-sonnet-4-5, claude-haiku-4-5",
-  },
-  {
-    label: "OpenRouter",
-    name: "OpenRouter",
-    slug: "openrouter",
-    protocol: "openai_compatible" as const,
-    base_url: "https://openrouter.ai/api/v1",
-    models: "openai/gpt-4o, anthropic/claude-sonnet-4.5",
-  },
-  {
-    label: "Ollama",
-    name: "Ollama",
-    slug: "ollama",
-    protocol: "openai_compatible" as const,
-    base_url: "http://127.0.0.1:11434/v1",
-    models: "qwen2.5-coder:14b, llama3.3",
-  },
-  {
-    label: "Mock",
-    name: "Custom Mock",
-    slug: "mock-custom",
-    protocol: "mock" as const,
-    base_url: "mock://custom.local/v1",
-    models: "gpt-4o-mini",
-  },
-];
-
 export function ProvidersPage({ providers, onRefresh }: ProvidersPageProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<Provider | null>(null);
+  const [vendorTab, setVendorTab] = useState<VendorCategory>("international");
+  const [vendor, setVendor] = useState("openai");
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
-  const [protocol, setProtocol] = useState<"openai_compatible" | "anthropic" | "mock">("openai_compatible");
+  const [protocol, setProtocol] = useState<Provider["protocol"]>("openai_compatible");
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [modelsText, setModelsText] = useState("");
@@ -93,12 +46,14 @@ export function ProvidersPage({ providers, onRefresh }: ProvidersPageProps) {
 
   function openCreate() {
     setEditing(null);
-    setName("");
-    setSlug("");
+    setVendorTab("international");
+    setVendor("openai");
+    setName("OpenAI");
+    setSlug("openai");
     setProtocol("openai_compatible");
     setBaseUrl("https://api.openai.com/v1");
     setApiKey("");
-    setModelsText("gpt-4o, gpt-4o-mini");
+    setModelsText("gpt-4o, gpt-4o-mini, o3-mini");
     setSimulateError("none");
     setFormError(null);
     setDialogOpen(true);
@@ -106,6 +61,7 @@ export function ProvidersPage({ providers, onRefresh }: ProvidersPageProps) {
 
   function openEdit(p: Provider) {
     setEditing(p);
+    setVendor(p.vendor || "");
     setName(p.name);
     setSlug(p.slug);
     setProtocol(p.protocol);
@@ -117,12 +73,13 @@ export function ProvidersPage({ providers, onRefresh }: ProvidersPageProps) {
     setDialogOpen(true);
   }
 
-  function applyPreset(preset: (typeof PRESETS)[number]) {
-    setName(preset.name);
-    setSlug(preset.slug);
+  function applyPreset(preset: VendorPreset) {
+    setVendor(preset.id);
+    setName(locale === "zh" ? preset.labelZh : preset.label);
+    setSlug(preset.id);
     setProtocol(preset.protocol);
     setBaseUrl(preset.base_url);
-    setModelsText(preset.models);
+    setModelsText(preset.models.join(", "));
   }
 
   async function handleSave() {
@@ -145,6 +102,7 @@ export function ProvidersPage({ providers, onRefresh }: ProvidersPageProps) {
       if (editing) {
         await api.updateProvider(editing.id, {
           name,
+          vendor,
           protocol,
           base_url: baseUrl,
           api_key: apiKey || undefined,
@@ -155,6 +113,7 @@ export function ProvidersPage({ providers, onRefresh }: ProvidersPageProps) {
         await api.createProvider({
           name,
           slug: slug.toLowerCase().replace(/[^a-z0-9_-]/g, "-"),
+          vendor,
           protocol,
           base_url: baseUrl,
           api_key: apiKey,
@@ -196,6 +155,16 @@ export function ProvidersPage({ providers, onRefresh }: ProvidersPageProps) {
     }
   }
 
+  const protocolLabel = (proto: string) => {
+    if (proto === "openai_compatible") return t("protocolOpenAI");
+    if (proto === "anthropic") return t("protocolAnthropic");
+    if (proto === "gemini") return "Gemini Native";
+    if (proto === "litellm_native") return "LiteLLM Native";
+    return t("protocolMock");
+  };
+
+  const tabVendors = VENDOR_CATALOG.filter((v) => v.category === vendorTab);
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-4">
@@ -216,80 +185,83 @@ export function ProvidersPage({ providers, onRefresh }: ProvidersPageProps) {
           return (
             <Card key={p.id} className="p-4 transition-colors hover:border-border/80">
               <div className="flex items-start justify-between gap-4">
-                <div className="min-w-0 flex-1 space-y-2">
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    <span
-                      className="h-2 w-2 rounded-full shrink-0"
-                      style={{
-                        backgroundColor: !p.enabled
-                          ? "var(--muted-foreground)"
-                          : p.in_cooldown || isSimulatingError
-                          ? "var(--status-amber)"
-                          : "var(--status-green)",
-                      }}
-                      title={p.enabled ? (p.in_cooldown ? t("inCooldown") : t("healthy")) : t("disabled")}
-                    />
-                    <span className="text-[14px] font-semibold">{p.name}</span>
-                    <code className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[11.5px] text-muted-foreground">
-                      {p.slug}
-                    </code>
-                    <Badge variant="outline" className="text-[11px]">
-                      {p.protocol === "openai_compatible"
-                        ? t("protocolOpenAI")
-                        : p.protocol === "anthropic"
-                        ? t("protocolAnthropic")
-                        : t("protocolMock")}
-                    </Badge>
-                    {p.in_cooldown && (
-                      <Badge variant="warning">
-                        <AlertTriangle className="h-3 w-3" /> {t("inCooldown")}
-                      </Badge>
-                    )}
-                    {isSimulatingError && (
-                      <Badge variant="warning">
-                        {t("simulatingHttp", { code: String(p.extra_config.simulate_error) })}
-                      </Badge>
-                    )}
+                <div className="flex items-start gap-3 min-w-0 flex-1">
+                  {/* Official LobeHub Vendor Icon */}
+                  <div className="h-9 w-9 rounded-lg border border-border bg-secondary/45 flex items-center justify-center shrink-0 mt-0.5">
+                    <VendorIcon vendor={p.vendor} slug={p.slug} modelId={p.models[0]} size={20} />
                   </div>
 
-                  <div className="flex items-center gap-4 flex-wrap text-[12px] text-muted-foreground">
-                    <span className="inline-flex items-center gap-1.5 font-mono truncate max-w-[340px]">
-                      <Globe className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                      {p.base_url || t("defaultEndpoint")}
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 font-mono">
-                      <KeyRound className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                      {p.api_key_masked || t("noKey")}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-                    {p.models.map((m) => (
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span
-                        key={m}
-                        className="rounded-md bg-secondary/80 px-2 py-0.5 font-mono text-[11.5px] text-foreground/85"
-                      >
-                        {m}
-                      </span>
-                    ))}
-                  </div>
+                        className="h-2 w-2 rounded-full shrink-0"
+                        style={{
+                          backgroundColor: !p.enabled
+                            ? "var(--muted-foreground)"
+                            : p.in_cooldown || isSimulatingError
+                            ? "var(--status-amber)"
+                            : "var(--status-green)",
+                        }}
+                        title={p.enabled ? (p.in_cooldown ? t("inCooldown") : t("healthy")) : t("disabled")}
+                      />
+                      <span className="text-[14px] font-semibold">{p.name}</span>
+                      <code className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[11.5px] text-muted-foreground">
+                        {p.slug}
+                      </code>
+                      <Badge variant="outline" className="text-[11px]">
+                        {protocolLabel(p.protocol)}
+                      </Badge>
+                      {p.in_cooldown && (
+                        <Badge variant="warning">
+                          <AlertTriangle className="h-3 w-3" /> {t("inCooldown")}
+                        </Badge>
+                      )}
+                      {isSimulatingError && (
+                        <Badge variant="warning">
+                          {t("simulatingHttp", { code: String(p.extra_config.simulate_error) })}
+                        </Badge>
+                      )}
+                    </div>
 
-                  {tr && !tr.loading && (
-                    <div
-                      className={`mt-2 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12px] ${
-                        tr.ok
-                          ? "bg-[var(--status-green-soft)] text-[var(--status-green)]"
-                          : "bg-[var(--status-red-soft)] text-[var(--status-red)]"
-                      }`}
-                    >
-                      {tr.ok ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : <XCircle className="h-3.5 w-3.5 shrink-0" />}
-                      <span className="truncate">
-                        {tr.ok
-                          ? t("connectedMsg", { ms: tr.latency_ms ?? 0, preview: tr.preview || "OK" })
-                          : t("failedMsg", { ms: tr.latency_ms ?? 0, error: tr.error || "" })}
+                    <div className="flex items-center gap-4 flex-wrap text-[12px] text-muted-foreground">
+                      <span className="inline-flex items-center gap-1.5 font-mono truncate max-w-[340px]">
+                        <Globe className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                        {p.base_url || t("defaultEndpoint")}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 font-mono">
+                        <KeyRound className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                        {p.api_key_masked || t("noKey")}
                       </span>
                     </div>
-                  )}
+
+                    <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                      {p.models.map((m) => (
+                        <span
+                          key={m}
+                          className="rounded-md bg-secondary/80 px-2 py-0.5 font-mono text-[11.5px] text-foreground/85"
+                        >
+                          {m}
+                        </span>
+                      ))}
+                    </div>
+
+                    {tr && !tr.loading && (
+                      <div
+                        className={`mt-2 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12px] ${
+                          tr.ok
+                            ? "bg-[var(--status-green-soft)] text-[var(--status-green)]"
+                            : "bg-[var(--status-red-soft)] text-[var(--status-red)]"
+                        }`}
+                      >
+                        {tr.ok ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : <XCircle className="h-3.5 w-3.5 shrink-0" />}
+                        <span className="truncate">
+                          {tr.ok
+                            ? t("connectedMsg", { ms: tr.latency_ms ?? 0, preview: tr.preview || "OK" })
+                            : t("failedMsg", { ms: tr.latency_ms ?? 0, error: tr.error || "" })}
+                        </span>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
@@ -311,25 +283,66 @@ export function ProvidersPage({ providers, onRefresh }: ProvidersPageProps) {
         })}
       </div>
 
+      {/* Add / Edit Provider Dialog with Full LiteLLM Vendor Picker */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-xl">
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{editing ? t("editProvider", { name: editing.name }) : t("addProvider")}</DialogTitle>
             <DialogDescription>{t("providerDialogDesc")}</DialogDescription>
           </DialogHeader>
 
           {!editing && (
-            <div className="flex flex-wrap gap-1.5">
-              {PRESETS.map((preset) => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  onClick={() => applyPreset(preset)}
-                  className="rounded-md border border-border bg-secondary/60 px-2.5 py-1 text-[12px] font-medium hover:bg-secondary transition-colors"
-                >
-                  {preset.label}
-                </button>
-              ))}
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-1.5">
+                {(
+                  [
+                    { id: "international", en: "International", zh: "国际主流" },
+                    { id: "china", en: "China Domestic", zh: "国内主流" },
+                    { id: "cloud_local", en: "Cloud / Local", zh: "云托管 / 本地" },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setVendorTab(tab.id)}
+                    className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                      vendorTab === tab.id
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-secondary/70 text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {locale === "zh" ? tab.zh : tab.en}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-[188px] overflow-y-auto pr-1">
+                {tabVendors.map((preset) => {
+                  const selected = vendor === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => applyPreset(preset)}
+                      className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                        selected
+                          ? "border-primary bg-secondary shadow-sm"
+                          : "border-border bg-card hover:bg-secondary/50"
+                      }`}
+                    >
+                      <VendorIcon vendor={preset.id} size={18} />
+                      <div className="min-w-0">
+                        <div className="text-[12px] font-medium truncate">
+                          {locale === "zh" ? preset.labelZh : preset.label}
+                        </div>
+                        <div className="text-[10.5px] text-muted-foreground truncate">
+                          {preset.models[0]}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -353,13 +366,15 @@ export function ProvidersPage({ providers, onRefresh }: ProvidersPageProps) {
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label>{t("protocol")}</Label>
-              <Select value={protocol} onValueChange={(v) => setProtocol(v as typeof protocol)}>
+              <Select value={protocol} onValueChange={(v) => setProtocol(v as Provider["protocol"])}>
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="openai_compatible">{t("protocolOpenAI")}</SelectItem>
                   <SelectItem value="anthropic">{t("protocolAnthropicMessages")}</SelectItem>
+                  <SelectItem value="gemini">Google Gemini (LiteLLM)</SelectItem>
+                  <SelectItem value="litellm_native">LiteLLM Native (100+ Vendors)</SelectItem>
                   <SelectItem value="mock">{t("protocolMockDesc")}</SelectItem>
                 </SelectContent>
               </Select>

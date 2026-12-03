@@ -10,7 +10,8 @@ from pydantic import BaseModel, Field
 class ProviderCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     slug: str = Field(..., min_length=1, max_length=80, pattern=r"^[a-z0-9][a-z0-9_-]*$")
-    protocol: Literal["openai_compatible", "anthropic", "mock"] = "openai_compatible"
+    vendor: str = ""
+    protocol: Literal["openai_compatible", "anthropic", "gemini", "litellm_native", "mock"] = "openai_compatible"
     base_url: str = ""
     api_key: str = ""
     models: list[str] = Field(default_factory=list)
@@ -21,7 +22,8 @@ class ProviderCreate(BaseModel):
 
 class ProviderUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
-    protocol: Literal["openai_compatible", "anthropic", "mock"] | None = None
+    vendor: str | None = None
+    protocol: Literal["openai_compatible", "anthropic", "gemini", "litellm_native", "mock"] | None = None
     base_url: str | None = None
     api_key: str | None = None
     models: list[str] | None = None
@@ -34,6 +36,7 @@ class ProviderOut(BaseModel):
     id: int
     name: str
     slug: str
+    vendor: str = ""
     protocol: str
     base_url: str
     api_key_masked: str
