@@ -1,0 +1,22 @@
+# Python
+backend/.venv/
+backend/data/
+backend/*.egg-info/
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+*.db
+*.sqlite3
+.master.key
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.env
+.env.local

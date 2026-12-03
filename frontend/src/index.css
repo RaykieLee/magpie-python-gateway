@@ -1,0 +1,80 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Magpie-inspired quiet neutral surface mapped to shadcn/ui tokens */
+@layer base {
+  :root {
+    --background: 240 11% 96%;
+    --foreground: 240 8% 12%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 8% 12%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 8% 12%;
+    --primary: 240 8% 12%;
+    --primary-foreground: 0 0% 98%;
+    --secondary: 240 12% 94%;
+    --secondary-foreground: 240 8% 18%;
+    --muted: 240 11% 93%;
+    --muted-foreground: 240 5% 44%;
+    --accent: 240 12% 92%;
+    --accent-foreground: 240 8% 12%;
+    --destructive: 0 65% 55%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 240 10% 89%;
+    --input: 240 10% 86%;
+    --ring: 243 75% 59%;
+    --radius: 0.625rem;
+
+    --status-green: #189a58;
+    --status-green-soft: #e4f6ec;
+    --status-amber: #b45309;
+    --status-amber-soft: #fbf0df;
+    --status-red: #d64545;
+    --status-red-soft: #fbe9e9;
+    --brand-indigo: #4f46e5;
+  }
+
+  .dark {
+    --background: 240 7% 11%;
+    --foreground: 240 14% 94%;
+    --card: 240 6% 15%;
+    --card-foreground: 240 14% 94%;
+    --popover: 240 6% 16%;
+    --popover-foreground: 240 14% 94%;
+    --primary: 240 14% 94%;
+    --primary-foreground: 240 7% 11%;
+    --secondary: 240 6% 20%;
+    --secondary-foreground: 240 12% 90%;
+    --muted: 240 6% 19%;
+    --muted-foreground: 240 6% 63%;
+    --accent: 240 6% 22%;
+    --accent-foreground: 240 14% 94%;
+    --destructive: 4 82% 72%;
+    --destructive-foreground: 240 7% 11%;
+    --border: 240 6% 22%;
+    --input: 240 6% 24%;
+    --ring: 213 94% 68%;
+
+    --status-green: #6fd99b;
+    --status-green-soft: #1e3a2b;
+    --status-amber: #f2b544;
+    --status-amber-soft: #3f3220;
+    --status-red: #f28b82;
+    --status-red-soft: #45272a;
+    --brand-indigo: #60a5fa;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
