@@ -1,4 +1,4 @@
-import { ArrowRight, Repeat, Scale } from "lucide-react";
+import { ArrowRight, Repeat, Scale, Zap } from "lucide-react";
 import { type Provider, type RouteGroupMember } from "@/lib/api";
 import { resolveChibiAvatar } from "@/lib/vendors";
 import { useI18n } from "@/lib/i18n";
@@ -19,16 +19,34 @@ export function RelaySquadStage({ strategy, members, providers }: RelaySquadStag
     return null;
   }
 
-  const totalWeight = members.reduce((acc, m) => acc + (m.enabled ? Math.max(1, m.weight) : 0), 0);
+  // Pre-compute each member's live status so we can identify the true active runner
+  const states = members.map((m) => {
+    const prov = providers.find((p) => p.id === m.provider_id);
+    const isSimError = Boolean(prov?.extra_config?.simulate_error);
+    const isCooldown = Boolean(prov?.in_cooldown) || isSimError;
+    const isDisabled = !m.enabled || (prov ? !prov.enabled : false);
+    const isResting = isDisabled || isCooldown;
+    return { prov, isCooldown, isDisabled, isResting };
+  });
+
+  const activeCount = states.filter((s) => !s.isResting).length;
+  const cooldownCount = states.filter((s) => s.isCooldown && !s.isDisabled).length;
+  const disabledCount = states.filter((s) => s.isDisabled).length;
+  const firstActiveIdx = states.findIndex((s) => !s.isResting);
+  const totalWeight = members.reduce(
+    (acc, m, i) => acc + (!states[i].isResting ? Math.max(1, m.weight) : 0),
+    0
+  );
 
   return (
-    <div className="rounded-xl border border-border bg-secondary/35 p-3.5 space-y-2.5">
-      <div className="flex items-center justify-between gap-2">
+    <div className="rounded-2xl border border-border bg-gradient-to-b from-secondary/35 via-secondary/20 to-secondary/35 p-4 space-y-3">
+      {/* Stage Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span className="text-[12.5px] font-semibold">
-            {locale === "zh" ? "路由接力小队预览" : "Relay Squad Preview"}
+          <span className="text-[13px] font-semibold tracking-tight">
+            {locale === "zh" ? "路由接力小队" : "Relay Squad"}
           </span>
-          <Badge variant="outline" className="text-[10.5px]">
+          <Badge variant="outline" className="text-[10.5px] bg-card/80">
             {strategy === "priority"
               ? t("strategyPriority")
               : strategy === "weighted"
@@ -36,21 +54,40 @@ export function RelaySquadStage({ strategy, members, providers }: RelaySquadStag
               : t("strategyRoundRobin")}
           </Badge>
         </div>
-        <span className="text-[11px] text-muted-foreground">
-          {locale === "zh"
-            ? "调整下方顺序实时切换主力/备选站位 · 形象提示词见 avatars/PROMPTS.md"
-            : "Reorder below to update squad roles · Avatar prompts in avatars/PROMPTS.md"}
-        </span>
+
+        {/* Live Squad Status Summary */}
+        <div className="flex items-center gap-2.5 text-[11.5px] text-muted-foreground tabular-nums">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--status-green)]" />
+            {locale === "zh" ? `${activeCount} 在岗` : `${activeCount} active`}
+          </span>
+          {cooldownCount > 0 && (
+            <span className="inline-flex items-center gap-1.5 text-[var(--status-amber)] font-medium">
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--status-amber)]" />
+              {locale === "zh" ? `${cooldownCount} 冷却` : `${cooldownCount} cooldown`}
+            </span>
+          )}
+          {disabledCount > 0 && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/50" />
+              {locale === "zh" ? `${disabledCount} 停用` : `${disabledCount} off`}
+            </span>
+          )}
+        </div>
       </div>
 
-      <div className="flex items-stretch gap-2 overflow-x-auto pb-1">
+      {/* Relay Track & Character Cards */}
+      <div
+        className={cn(
+          "flex items-stretch gap-1.5 pb-1",
+          members.length <= 4 ? "justify-between" : "overflow-x-auto"
+        )}
+      >
         {members.map((m, idx) => {
-          const prov = providers.find((p) => p.id === m.provider_id);
-          const isSimError = Boolean(prov?.extra_config?.simulate_error);
-          const isCooldown = Boolean(prov?.in_cooldown) || isSimError;
-          const isDisabled = !m.enabled || (prov ? !prov.enabled : false);
-          const isResting = isDisabled || isCooldown;
-          const isPrimary = idx === 0 && !isResting && strategy === "priority";
+          const { prov, isCooldown, isDisabled, isResting } = states[idx];
+          const isActiveRunner =
+            strategy === "priority" && !isResting && idx === firstActiveIdx;
+          const isFallbackTakeover = isActiveRunner && idx > 0;
 
           const { primarySrc, fallbackSrc } = resolveChibiAvatar(
             m.model_id,
@@ -68,10 +105,14 @@ export function RelaySquadStage({ strategy, members, providers }: RelaySquadStag
               ? "冷却回血中"
               : "Cooldown"
             : strategy === "weighted"
-            ? `${totalWeight > 0 ? Math.round((m.weight / totalWeight) * 100) : 0}%`
+            ? `${totalWeight > 0 ? Math.round((Math.max(1, m.weight) / totalWeight) * 100) : 0}% ${locale === "zh" ? "权重" : "Weight"}`
             : strategy === "round_robin"
             ? `#${idx + 1} ${locale === "zh" ? "轮询" : "Turn"}`
-            : idx === 0
+            : isFallbackTakeover
+            ? locale === "zh"
+              ? `#${idx + 1} 顶班主力`
+              : `#${idx + 1} Active Lead`
+            : isActiveRunner
             ? locale === "zh"
               ? "#1 主力冲刺"
               : "#1 Primary"
@@ -85,27 +126,62 @@ export function RelaySquadStage({ strategy, members, providers }: RelaySquadStag
             ? "secondary"
             : isCooldown
             ? "warning"
-            : isPrimary
+            : isActiveRunner
             ? "success"
             : "outline";
 
+          const nextIsFailover = idx < members.length - 1 && isResting && !states[idx + 1]?.isResting;
+
           return (
-            <div key={`${m.provider_id}-${m.model_id}-${idx}`} className="flex items-center gap-2 shrink-0">
+            <div
+              key={`${m.provider_id}-${m.model_id}-${idx}`}
+              className={cn(
+                "flex items-center gap-1.5",
+                members.length <= 4 ? "flex-1 min-w-0" : "shrink-0"
+              )}
+            >
               <div
                 className={cn(
-                  "relative w-[138px] rounded-xl border bg-card p-2.5 flex flex-col items-center text-center transition-all",
-                  isPrimary && "border-[var(--status-green)]/45 shadow-sm",
-                  isCooldown && "border-[var(--status-amber)]/45",
-                  isDisabled && "opacity-55 grayscale"
+                  "relative flex-1 min-w-[152px] rounded-2xl border px-3 pt-2.5 pb-3 flex flex-col items-center text-center transition-all duration-200",
+                  isActiveRunner &&
+                    "bg-card border-[var(--status-green)]/45 shadow-[0_6px_20px_-10px_rgba(16,185,129,0.45)] ring-1 ring-[var(--status-green)]/15",
+                  !isActiveRunner &&
+                    !isCooldown &&
+                    !isDisabled &&
+                    "bg-card/90 border-border/80 hover:border-border",
+                  isCooldown &&
+                    !isDisabled &&
+                    "bg-[var(--status-amber-soft)]/45 border-dashed border-[var(--status-amber)]/50",
+                  isDisabled && "bg-card/50 border-border/60 opacity-55 grayscale"
                 )}
               >
-                {/* Role Pill */}
-                <Badge variant={roleVariant} className="text-[10px] px-1.5 py-0 mb-1.5">
-                  {roleLabel}
-                </Badge>
+                {/* Top Row: Role Pill + Vendor Icon Badge */}
+                <div className="w-full flex items-center justify-between gap-1 mb-1">
+                  <Badge variant={roleVariant} className="text-[10.5px] px-2 py-0.5 font-medium gap-1">
+                    {isActiveRunner && <Zap className="h-2.5 w-2.5 fill-current" />}
+                    {roleLabel}
+                  </Badge>
+                  <div
+                    className="h-6 w-6 rounded-full bg-card border border-border/80 shadow-xs flex items-center justify-center shrink-0"
+                    title={prov?.name || m.provider_slug}
+                  >
+                    <VendorIcon vendor={prov?.vendor} slug={prov?.slug} modelId={m.model_id} size={14} />
+                  </div>
+                </div>
 
-                {/* Chibi Illustration Frame */}
-                <div className="relative h-[86px] w-[86px] rounded-lg overflow-hidden bg-[#f8f8fa] border border-border/50 flex items-center justify-center">
+                {/* Open Stage Character Illustration (no inner box border!) */}
+                <div className="relative h-[116px] w-[116px] flex items-center justify-center my-0.5">
+                  {/* Subtle stage ground glow under shoes */}
+                  <div
+                    className={cn(
+                      "absolute bottom-1.5 h-3 w-20 rounded-full blur-[4px] transition-opacity",
+                      isActiveRunner
+                        ? "bg-emerald-500/20"
+                        : isCooldown
+                        ? "bg-amber-500/18"
+                        : "bg-foreground/10"
+                    )}
+                  />
                   <img
                     src={primarySrc}
                     onError={(e) => {
@@ -117,37 +193,56 @@ export function RelaySquadStage({ strategy, members, providers }: RelaySquadStag
                     }}
                     alt={m.model_id}
                     className={cn(
-                      "h-full w-full object-contain transition-transform duration-300",
-                      isPrimary && "scale-105"
+                      "relative h-full w-full object-contain transition-transform duration-300 dark:rounded-xl",
+                      "mix-blend-multiply dark:mix-blend-normal",
+                      isActiveRunner && "scale-[1.06]"
                     )}
                   />
-                  {/* Official LobeHub Vendor Badge */}
-                  <div className="absolute bottom-1 right-1 h-5 w-5 rounded-md bg-card/95 border border-border shadow-sm flex items-center justify-center">
-                    <VendorIcon vendor={prov?.vendor} slug={prov?.slug} modelId={m.model_id} size={13} />
-                  </div>
                 </div>
 
                 {/* Model & Provider Caption */}
-                <div className="mt-2 w-full min-w-0">
-                  <div className="font-mono text-[11px] font-semibold truncate" title={m.model_id}>
+                <div className="mt-1.5 w-full min-w-0 space-y-0.5">
+                  <div
+                    className="font-mono text-[12px] font-semibold tracking-tight truncate text-foreground"
+                    title={m.model_id}
+                  >
                     {m.model_id}
                   </div>
-                  <div className="text-[10.5px] text-muted-foreground truncate">
+                  <div
+                    className="text-[11px] text-muted-foreground truncate"
+                    title={prov?.name || m.provider_slug}
+                  >
                     {prov?.name || m.provider_slug}
                   </div>
                 </div>
               </div>
 
-              {/* Relay Arrow between members */}
+              {/* Relay Connector Track between members */}
               {idx < members.length - 1 && (
-                <div className="flex flex-col items-center justify-center text-muted-foreground/75 px-0.5">
-                  {strategy === "round_robin" ? (
-                    <Repeat className="h-3.5 w-3.5" />
-                  ) : strategy === "weighted" ? (
-                    <Scale className="h-3.5 w-3.5" />
-                  ) : (
-                    <ArrowRight className="h-4 w-4" />
-                  )}
+                <div className="flex items-center shrink-0 px-0.5">
+                  <div
+                    className={cn(
+                      "h-6 w-6 rounded-full border flex items-center justify-center transition-colors",
+                      nextIsFailover
+                        ? "border-[var(--status-amber)]/50 bg-[var(--status-amber-soft)] text-[var(--status-amber)]"
+                        : "border-border bg-card/90 text-muted-foreground"
+                    )}
+                    title={
+                      nextIsFailover
+                        ? locale === "zh"
+                          ? "上游冷却中，自动故障转移交棒"
+                          : "Auto-failover handoff"
+                        : undefined
+                    }
+                  >
+                    {strategy === "round_robin" ? (
+                      <Repeat className="h-3 w-3" />
+                    ) : strategy === "weighted" ? (
+                      <Scale className="h-3 w-3" />
+                    ) : (
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    )}
+                  </div>
                 </div>
               )}
             </div>
