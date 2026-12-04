@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { api, type ApiKeyItem, type PlaygroundResult, type RouteGroup } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -128,21 +129,22 @@ export function GatewayPage({ apiKeys, groups, onRefresh }: GatewayPageProps) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-[19px] font-semibold tracking-tight">{t("gatewayTitle")}</h1>
-          <p className="text-[13px] text-muted-foreground mt-0.5">{t("gatewayDesc")}</p>
-        </div>
-        <Button
-          onClick={() => {
-            setCreatedRawKey(null);
-            setCreateOpen(true);
-          }}
-        >
-          <Plus className="h-3.5 w-3.5" />
-          {t("newApiKey")}
-        </Button>
-      </div>
+      <PageHeader
+        title={t("gatewayTitle")}
+        description={t("gatewayDesc")}
+        actions={
+          <Button
+            size="sm"
+            onClick={() => {
+              setCreatedRawKey(null);
+              setCreateOpen(true);
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {t("newApiKey")}
+          </Button>
+        }
+      />
 
       <Tabs defaultValue="playground">
         <TabsList>
@@ -153,52 +155,48 @@ export function GatewayPage({ apiKeys, groups, onRefresh }: GatewayPageProps) {
 
         {/* Live Playground */}
         <TabsContent value="playground" className="space-y-3">
-          <Card className="p-4 space-y-3">
-            <div className="flex items-center justify-between gap-3 flex-wrap">
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <div className="space-y-1">
-                  <Label className="text-[11.5px] text-muted-foreground">{t("targetModelLabel")}</Label>
-                  <Select value={pgModel} onValueChange={setPgModel}>
-                    <SelectTrigger className="w-[220px]">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {groups.map((g) => (
-                        <SelectItem key={g.slug} value={g.slug}>
-                          {g.slug} ({g.strategy})
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-[11.5px] text-muted-foreground">{t("sessionIdLabel")}</Label>
-                  <Input
-                    value={pgSession}
-                    onChange={(e) => setPgSession(e.target.value)}
-                    className="w-[180px] font-mono"
-                  />
-                </div>
+          <Card className="p-4 space-y-3.5">
+            <div className="grid grid-cols-1 md:grid-cols-[minmax(220px,1fr)_minmax(200px,1fr)_auto] items-end gap-3">
+              <div className="space-y-1.5 min-w-0">
+                <Label className="text-[11.5px] text-muted-foreground">{t("targetModelLabel")}</Label>
+                <Select value={pgModel} onValueChange={setPgModel}>
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {groups.map((g) => (
+                      <SelectItem key={g.slug} value={g.slug}>
+                        {g.slug} ({g.strategy})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
-
-              <div className="flex items-center gap-1.5">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setPgModel("failover-demo");
-                    setPgMessage(
-                      locale === "zh"
-                        ? "请联系 ops@acme.io，检查服务器 10.0.14.22 上的密钥 sk-proj-998877665544332211（联系电话 13800138000）。"
-                        : "Please email ops@acme.io and check key sk-proj-998877665544332211 on server 10.0.14.22 (phone 13800138000)."
-                    );
-                  }}
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  {t("loadFailoverDemo")}
-                </Button>
+              <div className="space-y-1.5 min-w-0">
+                <Label className="text-[11.5px] text-muted-foreground">{t("sessionIdLabel")}</Label>
+                <Input
+                  value={pgSession}
+                  onChange={(e) => setPgSession(e.target.value)}
+                  className="w-full font-mono"
+                />
               </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 whitespace-nowrap"
+                onClick={() => {
+                  setPgModel("failover-demo");
+                  setPgMessage(
+                    locale === "zh"
+                      ? "请联系 ops@acme.io，检查服务器 10.0.14.22 上的密钥 sk-proj-998877665544332211（联系电话 13800138000）。"
+                      : "Please email ops@acme.io and check key sk-proj-998877665544332211 on server 10.0.14.22 (phone 13800138000)."
+                  );
+                }}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {t("loadFailoverDemo")}
+              </Button>
             </div>
 
             <div className="space-y-1.5">
@@ -326,50 +324,75 @@ export function GatewayPage({ apiKeys, groups, onRefresh }: GatewayPageProps) {
         </TabsContent>
 
         {/* API Keys */}
-        <TabsContent value="keys" className="space-y-2.5">
-          {apiKeys.map((k) => (
-            <Card key={k.id} className="p-4">
-              <div className="flex items-center justify-between gap-4">
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    <span
-                      className="h-2 w-2 rounded-full shrink-0"
-                      style={{ backgroundColor: k.enabled ? "var(--status-green)" : "var(--muted-foreground)" }}
-                    />
-                    <span className="text-[14px] font-semibold">{k.name}</span>
-                    <code className="inline-flex items-center gap-1 rounded bg-secondary px-2 py-0.5 font-mono text-[11.5px] text-muted-foreground">
-                      <KeyRound className="h-3 w-3" />
-                      {k.key_prefix}••••••••
-                    </code>
-                    <Badge variant="outline" className="tabular-nums">
-                      {k.rate_limit_rpm} RPM
-                    </Badge>
-                    {k.allowed_groups.length === 0 ? (
-                      <Badge variant="secondary">{t("allGroups")}</Badge>
-                    ) : (
-                      k.allowed_groups.map((g) => (
-                        <Badge key={g} variant="outline" className="font-mono text-[11px]">
-                          {g}
-                        </Badge>
-                      ))
-                    )}
-                  </div>
-                  <div className="flex items-center gap-4 text-[12px] text-muted-foreground tabular-nums">
-                    <span>{t("requestsCount", { n: k.total_requests })}</span>
-                    <span>{t("tokensCount", { n: k.total_tokens.toLocaleString() })}</span>
-                    <span>{t("lastUsed", { time: formatRelativeTime(k.last_used_at) })}</span>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <Button variant="ghost" size="icon" onClick={() => handleDeleteKey(k)}>
-                    <Trash2 className="h-3.5 w-3.5 text-muted-foreground hover:text-destructive" />
-                  </Button>
-                  <Switch checked={k.enabled} onCheckedChange={(v) => handleToggleKey(k, v)} />
-                </div>
-              </div>
-            </Card>
-          ))}
+        <TabsContent value="keys">
+          <Card className="overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-border bg-secondary/40 text-[11.5px] font-medium text-muted-foreground">
+                    <th className="py-2.5 pl-4 pr-2">{locale === "zh" ? "名称" : "Name"}</th>
+                    <th className="py-2.5 px-2">{locale === "zh" ? "Key 前缀" : "Key Prefix"}</th>
+                    <th className="py-2.5 px-2">{locale === "zh" ? "允许路由组" : "Allowed Groups"}</th>
+                    <th className="py-2.5 px-2 text-right">{locale === "zh" ? "限流" : "Rate Limit"}</th>
+                    <th className="py-2.5 px-2 text-right">{locale === "zh" ? "调用 / Tokens" : "Calls / Tokens"}</th>
+                    <th className="py-2.5 px-2 text-right">{locale === "zh" ? "最近使用" : "Last Used"}</th>
+                    <th className="py-2.5 pl-2 pr-4 text-right">{locale === "zh" ? "操作" : "Actions"}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border text-[12.5px]">
+                  {apiKeys.map((k) => (
+                    <tr key={k.id} className="hover:bg-secondary/25 transition-colors">
+                      <td className="py-2.5 pl-4 pr-2">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="h-2 w-2 rounded-full shrink-0"
+                            style={{ backgroundColor: k.enabled ? "var(--status-green)" : "var(--muted-foreground)" }}
+                          />
+                          <span className="font-semibold text-foreground">{k.name}</span>
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-2">
+                        <code className="inline-flex items-center gap-1 rounded bg-secondary px-2 py-0.5 font-mono text-[11.5px] text-muted-foreground">
+                          <KeyRound className="h-3 w-3" />
+                          {k.key_prefix}••••••••
+                        </code>
+                      </td>
+                      <td className="py-2.5 px-2">
+                        <div className="flex items-center gap-1 flex-wrap">
+                          {k.allowed_groups.length === 0 ? (
+                            <Badge variant="secondary" className="text-[11px]">{t("allGroups")}</Badge>
+                          ) : (
+                            k.allowed_groups.map((g) => (
+                              <Badge key={g} variant="outline" className="font-mono text-[11px]">
+                                {g}
+                              </Badge>
+                            ))
+                          )}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-2 text-right tabular-nums font-mono text-[12px]">
+                        {k.rate_limit_rpm} RPM
+                      </td>
+                      <td className="py-2.5 px-2 text-right tabular-nums text-[12px] text-muted-foreground">
+                        {k.total_requests} / {k.total_tokens.toLocaleString()}
+                      </td>
+                      <td className="py-2.5 px-2 text-right text-[12px] text-muted-foreground whitespace-nowrap">
+                        {formatRelativeTime(k.last_used_at)}
+                      </td>
+                      <td className="py-2.5 pl-2 pr-4">
+                        <div className="flex items-center justify-end gap-2">
+                          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => handleDeleteKey(k)}>
+                            <Trash2 className="h-3.5 w-3.5 text-muted-foreground hover:text-destructive" />
+                          </Button>
+                          <Switch checked={k.enabled} onCheckedChange={(v) => handleToggleKey(k, v)} />
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
         </TabsContent>
 
         {/* Client Setup */}

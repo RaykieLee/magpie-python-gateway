@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Mail, Send, CheckCircle2, XCircle, ShieldAlert, Lock, RefreshCw } from "lucide-react";
 import { api, type AlertConfig, type AlertLogItem } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -119,27 +120,25 @@ export function AlertsPage({ config, logs, onRefresh }: AlertsPageProps) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-[19px] font-semibold tracking-tight">
-            {zh ? "邮件告警（SMTP）" : "Email Alerts (SMTP)"}
-          </h1>
-          <p className="text-[13px] text-muted-foreground mt-0.5">
-            {zh
-              ? "配置纯 SMTP 发信通道。上游故障自动切换、路由组全挂或余额低于阈值时异步发送预警邮件，不阻塞网关请求。"
-              : "Configure SMTP alerting. Automatically notifies on failover, route exhaustion, or low key balance without blocking requests."}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={handleSendTest} disabled={testing || !smtpHost}>
-            <Send className="h-3.5 w-3.5" />
-            {testing ? (zh ? "发送中…" : "Sending…") : zh ? "发送测试邮件" : "Send test email"}
-          </Button>
-          <Button onClick={handleSave} disabled={saving}>
-            {saving ? (zh ? "保存中…" : "Saving…") : savedNotice ? (zh ? "已保存 ✓" : "Saved ✓") : zh ? "保存配置" : "Save"}
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        title={zh ? "邮件告警（SMTP）" : "Email Alerts (SMTP)"}
+        description={
+          zh
+            ? "配置纯 SMTP 发信通道。上游故障自动切换、路由组全挂或余额低于阈值时异步发送预警邮件，不阻塞网关请求。"
+            : "Configure SMTP alerting. Automatically notifies on failover, route exhaustion, or low key balance without blocking requests."
+        }
+        actions={
+          <>
+            <Button variant="outline" size="sm" onClick={handleSendTest} disabled={testing || !smtpHost}>
+              <Send className="h-3.5 w-3.5" />
+              {testing ? (zh ? "发送中…" : "Sending…") : zh ? "发送测试邮件" : "Send test email"}
+            </Button>
+            <Button size="sm" onClick={handleSave} disabled={saving}>
+              {saving ? (zh ? "保存中…" : "Saving…") : savedNotice ? (zh ? "已保存 ✓" : "Saved ✓") : zh ? "保存配置" : "Save"}
+            </Button>
+          </>
+        }
+      />
 
       {testResult && (
         <div

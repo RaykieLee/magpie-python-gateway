@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Plus, Trash2, Shield, ShieldAlert, FlaskConical, Database, Cpu, Eraser } from "lucide-react";
 import { api, type RedactionConfig, type RedactionRule, type RedactionTestResult } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -138,16 +139,16 @@ export function MaskingPage({ config, rules, onRefresh }: MaskingPageProps) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-[19px] font-semibold tracking-tight">{t("maskingTitle")}</h1>
-          <p className="text-[13px] text-muted-foreground mt-0.5">{t("maskingDesc")}</p>
-        </div>
-        <Button onClick={() => setDialogOpen(true)}>
-          <Plus className="h-3.5 w-3.5" />
-          {t("addRule")}
-        </Button>
-      </div>
+      <PageHeader
+        title={t("maskingTitle")}
+        description={t("maskingDesc")}
+        actions={
+          <Button size="sm" onClick={() => setDialogOpen(true)}>
+            <Plus className="h-3.5 w-3.5" />
+            {t("addRule")}
+          </Button>
+        }
+      />
 
       {/* Master controls */}
       {config && (

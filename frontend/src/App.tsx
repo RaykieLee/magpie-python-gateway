@@ -235,7 +235,7 @@ export default function App() {
 
       {/* Main Content Surface */}
       <main className="flex-1 min-w-0 overflow-y-auto">
-        <div className="max-w-5xl mx-auto px-6 py-6">
+        <div className="max-w-6xl mx-auto px-7 py-6">
           {!backendOnline && !loading && (
             <div className="mb-4 rounded-xl border border-[var(--status-red)]/30 bg-[var(--status-red-soft)] px-4 py-3 text-[13px] text-[var(--status-red)]">
               {t("backendErrorPrefix")} <code className="font-mono">/api/admin/*</code>. {t("backendErrorSuffix")}

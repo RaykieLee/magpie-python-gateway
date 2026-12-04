@@ -18,6 +18,7 @@ import { api, type Provider, type ProviderKeyItem } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { VENDOR_CATALOG, type VendorCategory, type VendorPreset } from "@/lib/vendors";
 import { VendorIcon } from "@/components/VendorIcon";
+import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -334,16 +335,16 @@ export function ProvidersPage({ providers, onRefresh }: ProvidersPageProps) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-[19px] font-semibold tracking-tight">{t("providersTitle")}</h1>
-          <p className="text-[13px] text-muted-foreground mt-0.5">{t("providersDesc")}</p>
-        </div>
-        <Button onClick={openCreate}>
-          <Plus className="h-3.5 w-3.5" />
-          {t("addProvider")}
-        </Button>
-      </div>
+      <PageHeader
+        title={t("providersTitle")}
+        description={t("providersDesc")}
+        actions={
+          <Button size="sm" onClick={openCreate}>
+            <Plus className="h-3.5 w-3.5" />
+            {t("addProvider")}
+          </Button>
+        }
+      />
 
       <div className="space-y-2.5">
         {providers.map((p) => {
@@ -379,17 +380,6 @@ export function ProvidersPage({ providers, onRefresh }: ProvidersPageProps) {
                       <Badge variant="outline" className="text-[11px]">
                         {protocolLabel(p.protocol)}
                       </Badge>
-                      {p.keys.length > 1 && (
-                        <Badge variant="secondary" className="text-[11px]">
-                          <RotateCw className="h-2.5 w-2.5" />
-                          {keyRoutingLabel(p.key_routing)} · {p.keys.length} Keys
-                        </Badge>
-                      )}
-                      {p.sink_on_429 && p.key_routing !== "rotate" && (
-                        <Badge variant="outline" className="text-[10.5px]">
-                          {zh ? "429沉底" : "Sink 429"}
-                        </Badge>
-                      )}
                       {p.in_cooldown && (
                         <Badge variant="warning">
                           <AlertTriangle className="h-3 w-3" /> {t("inCooldown")}
@@ -402,11 +392,18 @@ export function ProvidersPage({ providers, onRefresh }: ProvidersPageProps) {
                       )}
                     </div>
 
-                    <div className="flex items-center gap-4 flex-wrap text-[12px] text-muted-foreground">
+                    <div className="flex items-center gap-3 flex-wrap text-[12px] text-muted-foreground">
                       <span className="inline-flex items-center gap-1.5 font-mono truncate max-w-[340px]">
                         <Globe className="h-3.5 w-3.5 shrink-0 opacity-70" />
                         {p.base_url || t("defaultEndpoint")}
                       </span>
+                      {p.keys.length > 1 && (
+                        <span className="inline-flex items-center gap-1 text-[11.5px]">
+                          <RotateCw className="h-3 w-3 opacity-70" />
+                          {keyRoutingLabel(p.key_routing)} · {p.keys.length} Keys
+                          {p.sink_on_429 && p.key_routing !== "rotate" ? (zh ? " · 429沉底" : " · Sink 429") : ""}
+                        </span>
+                      )}
                       {p.low_balance_threshold != null && (
                         <span className="inline-flex items-center gap-1 text-[11.5px]">
                           <Wallet className="h-3 w-3 opacity-70" />
@@ -415,41 +412,39 @@ export function ProvidersPage({ providers, onRefresh }: ProvidersPageProps) {
                       )}
                     </div>
 
-                    {/* Magpie-style Multi-API-Key Strip (*** masked + notes + balance pills) */}
+                    {/* Magpie-style Multi-API-Key Aligned Grid (*** masked + notes + balance pills) */}
                     {p.keys.length > 0 && (
-                      <div className="space-y-1 pt-0.5">
+                      <div className="divide-y divide-border/60 rounded-lg border border-border/70 bg-secondary/25 overflow-hidden">
                         {p.keys.map((k) => {
                           const checkingK = Boolean(balanceLoading[`k:${k.id}`]);
                           return (
                             <div
                               key={k.id}
-                              className={`flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-secondary/35 px-2.5 py-1 text-[12px] ${
+                              className={`grid grid-cols-[minmax(110px,1fr)_minmax(140px,1.2fr)_72px_minmax(100px,0.9fr)_auto] items-center gap-3 px-3 py-1.5 text-[12px] ${
                                 !k.enabled ? "opacity-55" : ""
                               }`}
                             >
-                              <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                              <div className="flex items-center gap-1.5 min-w-0">
                                 <KeyRound className="h-3 w-3 text-muted-foreground shrink-0" />
-                                {k.label && <span className="font-medium text-foreground">{k.label}</span>}
-                                <code className="font-mono text-[11.5px] text-muted-foreground">{k.api_key_masked}</code>
-                                {p.key_routing === "weighted" && (
-                                  <span className="rounded bg-card px-1 text-[10.5px] text-muted-foreground tabular-nums">
-                                    w:{k.weight}
-                                  </span>
-                                )}
-                                {k.request_count > 0 && (
-                                  <span className="text-[11px] text-muted-foreground tabular-nums">
-                                    {k.request_count} {zh ? "次" : "req"}
-                                  </span>
-                                )}
-                                {k.in_cooldown && (
+                                <span className="font-medium text-foreground truncate">
+                                  {k.label || (zh ? "未命名 Key" : "Unnamed")}
+                                </span>
+                              </div>
+
+                              <code className="font-mono text-[11.5px] text-muted-foreground truncate">
+                                {k.api_key_masked}
+                              </code>
+
+                              <div className="text-[11px] text-muted-foreground tabular-nums text-right">
+                                {p.key_routing === "weighted" ? `w:${k.weight}` : `${k.request_count} ${zh ? "次" : "req"}`}
+                              </div>
+
+                              <div className="flex items-center justify-end min-w-0">
+                                {k.in_cooldown ? (
                                   <Badge variant="warning" className="text-[10px] px-1.5 py-0">
                                     {t("inCooldown")}
                                   </Badge>
-                                )}
-                              </div>
-
-                              <div className="flex items-center gap-2 shrink-0">
-                                {k.last_balance ? (
+                                ) : k.last_balance ? (
                                   <Badge
                                     variant={k.is_low_balance ? "warning" : "success"}
                                     className="font-mono text-[11px] tabular-nums"
@@ -460,13 +455,17 @@ export function ProvidersPage({ providers, onRefresh }: ProvidersPageProps) {
                                   </Badge>
                                 ) : k.last_balance_error ? (
                                   <span
-                                    className="text-[11px] text-[var(--status-red)] truncate max-w-[160px]"
+                                    className="text-[11px] text-[var(--status-red)] truncate"
                                     title={k.last_balance_error}
                                   >
                                     {k.last_balance_error}
                                   </span>
-                                ) : null}
+                                ) : (
+                                  <span className="text-[11px] text-muted-foreground/60">—</span>
+                                )}
+                              </div>
 
+                              <div className="flex items-center justify-end gap-2 shrink-0">
                                 <button
                                   type="button"
                                   onClick={() => handleCheckSingleKeyBalance(p.id, k.id)}

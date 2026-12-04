@@ -28,6 +28,8 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { PageHeader } from "@/components/PageHeader";
 import { VendorIcon } from "@/components/VendorIcon";
 import {
   ContextMapCard,
@@ -195,52 +197,48 @@ export function UsagePage({ providers, onRefreshGlobal }: UsagePageProps) {
 
   return (
     <div className="space-y-4">
-      {/* Header + Segmented Tabs (Requests / Context) */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-[19px] font-semibold tracking-tight">
-            {locale === "zh" ? "用量与上下文" : "Usage & Context"}
-          </h1>
-          <p className="text-[13px] text-muted-foreground mt-0.5">
-            {locale === "zh"
-              ? "按请求维度追踪路由、故障转移与吞吐速度，并可视化分析每个会话的上下文窗口占用。"
-              : "Inspect routed requests, failovers, throughput, and per-session prompt context anatomy."}
-          </p>
-        </div>
+      {/* Unified Header */}
+      <PageHeader
+        title={locale === "zh" ? "用量与上下文" : "Usage & Context"}
+        description={
+          locale === "zh"
+            ? "按请求维度追踪路由、故障转移与吞吐速度，并可视化分析每个会话的上下文窗口占用。"
+            : "Inspect routed requests, failovers, throughput, and per-session prompt context anatomy."
+        }
+        actions={
+          <>
+            <div className="inline-flex h-8 items-center rounded-md border border-border bg-secondary/40 p-0.5">
+              {periods.map((p) => (
+                <button
+                  key={p.key}
+                  type="button"
+                  onClick={() => {
+                    setPeriod(p.key);
+                    setPage(1);
+                  }}
+                  className={`h-7 rounded px-2.5 text-[12px] font-medium transition-colors ${
+                    period === p.key
+                      ? "bg-card text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {locale === "zh" ? p.zh : p.en}
+                </button>
+              ))}
+            </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Period Switcher */}
-          <div className="inline-flex items-center rounded-lg border border-border bg-secondary/40 p-0.5">
-            {periods.map((p) => (
-              <button
-                key={p.key}
-                type="button"
-                onClick={() => {
-                  setPeriod(p.key);
-                  setPage(1);
-                }}
-                className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
-                  period === p.key
-                    ? "bg-card text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                {locale === "zh" ? p.zh : p.en}
-              </button>
-            ))}
-          </div>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleRefresh}
-            disabled={reqLoading || ctxLoading}
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${reqLoading || ctxLoading ? "animate-spin" : ""}`} />
-            {locale === "zh" ? "刷新" : "Refresh"}
-          </Button>
-        </div>
-      </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleRefresh}
+              disabled={reqLoading || ctxLoading}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${reqLoading || ctxLoading ? "animate-spin" : ""}`} />
+              {locale === "zh" ? "刷新" : "Refresh"}
+            </Button>
+          </>
+        }
+      />
 
       {/* Sub-navigation Tabs matching Magpie: Requests | Context */}
       <div className="flex items-center justify-between gap-3 border-b border-border pb-2">
@@ -435,7 +433,7 @@ export function UsagePage({ providers, onRefreshGlobal }: UsagePageProps) {
 
           {/* Multi-dimensional Filter Bar */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 min-w-[200px] max-w-[320px]">
+            <div className="relative flex-1 min-w-[220px] max-w-[340px]">
               <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
               <Input
                 value={searchText}
@@ -449,72 +447,89 @@ export function UsagePage({ providers, onRefreshGlobal }: UsagePageProps) {
               />
             </div>
 
-            <div className="inline-flex items-center gap-1.5">
-              <ListFilter className="h-3.5 w-3.5 text-muted-foreground" />
-              <select
+            <div className="flex items-center gap-2 flex-wrap">
+              <ListFilter className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+
+              <Select
                 value={statusFilter}
-                onChange={(e) => {
-                  setStatusFilter(e.target.value as StatusFilter);
+                onValueChange={(v) => {
+                  setStatusFilter(v as StatusFilter);
                   setPage(1);
                 }}
-                className="h-8 rounded-md border border-border bg-card px-2 text-[12px] text-foreground"
               >
-                {statusOptions.map((o) => (
-                  <option key={o.key} value={o.key}>
-                    {locale === "zh" ? o.zh : o.en}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger className="w-[136px] h-8 text-[12px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {statusOptions.map((o) => (
+                    <SelectItem key={o.key} value={o.key}>
+                      {locale === "zh" ? o.zh : o.en}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
 
-              <select
-                value={providerFilter}
-                onChange={(e) => {
-                  setProviderFilter(e.target.value);
+              <Select
+                value={providerFilter || "__all__"}
+                onValueChange={(v) => {
+                  setProviderFilter(v === "__all__" ? "" : v);
                   setPage(1);
                 }}
-                className="h-8 rounded-md border border-border bg-card px-2 text-[12px] text-foreground"
               >
-                <option value="">{locale === "zh" ? "全部供应商" : "All providers"}</option>
-                {(reqData?.filters.providers || []).map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger className="w-[144px] h-8 text-[12px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__all__">
+                    {locale === "zh" ? "全部供应商" : "All providers"}
+                  </SelectItem>
+                  {(reqData?.filters.providers || []).map((p) => (
+                    <SelectItem key={p} value={p}>
+                      {p}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
 
-              <select
-                value={apiKeyFilter}
-                onChange={(e) => {
-                  setApiKeyFilter(e.target.value);
+              <Select
+                value={apiKeyFilter || "__all__"}
+                onValueChange={(v) => {
+                  setApiKeyFilter(v === "__all__" ? "" : v);
                   setPage(1);
                 }}
-                className="h-8 rounded-md border border-border bg-card px-2 text-[12px] text-foreground"
               >
-                <option value="">{locale === "zh" ? "全部调用 Key" : "All API keys"}</option>
-                {(reqData?.filters.api_keys || []).map((k) => (
-                  <option key={k} value={k}>
-                    {k}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger className="w-[144px] h-8 text-[12px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__all__">
+                    {locale === "zh" ? "全部调用 Key" : "All API keys"}
+                  </SelectItem>
+                  {(reqData?.filters.api_keys || []).map((k) => (
+                    <SelectItem key={k} value={k}>
+                      {k}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              {(statusFilter !== "all" || providerFilter || apiKeyFilter || searchText) && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 text-[12px]"
+                  onClick={() => {
+                    setStatusFilter("all");
+                    setProviderFilter("");
+                    setApiKeyFilter("");
+                    setSearchText("");
+                    setPage(1);
+                  }}
+                >
+                  {locale === "zh" ? "重置筛选" : "Reset"}
+                </Button>
+              )}
             </div>
-
-            {(statusFilter !== "all" || providerFilter || apiKeyFilter || searchText) && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-8 text-[12px]"
-                onClick={() => {
-                  setStatusFilter("all");
-                  setProviderFilter("");
-                  setApiKeyFilter("");
-                  setSearchText("");
-                  setPage(1);
-                }}
-              >
-                {locale === "zh" ? "重置筛选" : "Reset"}
-              </Button>
-            )}
           </div>
 
           {/* Request Ledger Table */}

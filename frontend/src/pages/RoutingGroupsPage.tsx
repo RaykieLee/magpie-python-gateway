@@ -4,6 +4,7 @@ import { api, type Provider, type RouteGroup, type RouteGroupMember } from "@/li
 import { useI18n } from "@/lib/i18n";
 import { VendorIcon } from "@/components/VendorIcon";
 import { RelaySquadStage } from "@/components/RelaySquadStage";
+import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -170,16 +171,16 @@ export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroup
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-[19px] font-semibold tracking-tight">{t("groupsTitle")}</h1>
-          <p className="text-[13px] text-muted-foreground mt-0.5">{t("groupsDesc")}</p>
-        </div>
-        <Button onClick={openCreate} disabled={providers.length === 0}>
-          <Plus className="h-3.5 w-3.5" />
-          {t("newGroup")}
-        </Button>
-      </div>
+      <PageHeader
+        title={t("groupsTitle")}
+        description={t("groupsDesc")}
+        actions={
+          <Button size="sm" onClick={openCreate} disabled={providers.length === 0}>
+            <Plus className="h-3.5 w-3.5" />
+            {t("newGroup")}
+          </Button>
+        }
+      />
 
       <div className="space-y-2.5">
         {groups.map((g) => (
@@ -319,17 +320,24 @@ export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroup
               </Button>
             </div>
 
-            <div className="space-y-2 max-h-[240px] overflow-y-auto pr-1">
+            <div className="space-y-1.5 max-h-[240px] overflow-y-auto pr-1">
               {members.map((m, idx) => {
                 const prov = providers.find((p) => p.id === m.provider_id);
                 return (
                   <div
                     key={idx}
-                    className="flex items-center gap-2 rounded-lg border border-border bg-secondary/35 p-2"
+                    className={`grid items-center gap-2 rounded-lg border border-border bg-secondary/35 px-2.5 py-2 ${
+                      strategy === "weighted"
+                        ? "grid-cols-[20px_22px_minmax(180px,1.25fr)_minmax(150px,1fr)_72px_auto]"
+                        : "grid-cols-[20px_22px_minmax(190px,1.25fr)_minmax(160px,1fr)_auto]"
+                    }`}
                   >
-                    <span className="w-5 text-center text-[11.5px] font-semibold text-muted-foreground tabular-nums">
+                    <span className="text-center text-[11.5px] font-semibold text-muted-foreground tabular-nums">
                       {idx + 1}
                     </span>
+                    <div className="flex items-center justify-center">
+                      <VendorIcon vendor={prov?.vendor} slug={prov?.slug} modelId={m.model_id} size={16} />
+                    </div>
                     <Select
                       value={String(m.provider_id)}
                       onValueChange={(val) => {
@@ -341,7 +349,7 @@ export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroup
                         });
                       }}
                     >
-                      <SelectTrigger className="w-[180px]">
+                      <SelectTrigger className="w-full h-8">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -357,7 +365,7 @@ export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroup
                       value={m.model_id}
                       onChange={(e) => updateMember(idx, { model_id: e.target.value })}
                       placeholder={prov?.models[0] || "model-id"}
-                      className="flex-1 font-mono"
+                      className="w-full h-8 font-mono text-[12.5px]"
                     />
 
                     {strategy === "weighted" && (
@@ -367,11 +375,11 @@ export function RoutingGroupsPage({ groups, providers, onRefresh }: RoutingGroup
                         max={1000}
                         value={m.weight}
                         onChange={(e) => updateMember(idx, { weight: Number(e.target.value) || 100 })}
-                        className="w-20 font-mono tabular-nums"
+                        className="w-full h-8 font-mono tabular-nums text-[12.5px]"
                       />
                     )}
 
-                    <div className="flex items-center gap-0.5">
+                    <div className="flex items-center gap-0.5 justify-end">
                       <Button
                         type="button"
                         variant="ghost"
